@@ -311,240 +311,6 @@ run(function()
 end)
 
 run(function()
-	local AntiAim
-	local Mode
-	local Method
-	local XMode
-	local YMode
-	local ZMode
-	local Speed
-	local Range
-	local JitterSpeed
-	local FakeAngle
-	local FakeDelay
-	
-	local runService = game:GetService('RunService')
-	local playersService = game:GetService('Players')
-	local lplr = playersService.LocalPlayer
-	local entitylib = vape and vape.Libraries and vape.Libraries.Entity or _G.entitylib
-	
-	local setLookRemote = ReplicatedStorage and ReplicatedStorage:FindFirstChild('SetLookAngles')
-	
-	local function getRoot()
-		if entitylib and entitylib.character and entitylib.character.RootPart then
-			return entitylib.character.RootPart
-		end
-		local char = lplr and lplr.Character
-		if char then
-			return char:FindFirstChild('HumanoidRootPart') or char:FindFirstChild('Torso')
-		end
-		return nil
-	end
-	
-	local function getHumanoid()
-		if entitylib and entitylib.character and entitylib.character.Humanoid then
-			return entitylib.character.Humanoid
-		end
-		local char = lplr and lplr.Character
-		if char then
-			return char:FindFirstChildOfClass('Humanoid')
-		end
-		return nil
-	end
-	
-	local function setRootCFrame(cf)
-		local root = getRoot()
-		if not root then return end
-		local hum = getHumanoid()
-		if hum then
-			hum.AutoRotate = false
-		end
-		root.CFrame = cf
-	end
-	
-	local function setAngularVelocity(vx, vy, vz)
-		local root = getRoot()
-		if not root then return end
-		local orig = root.AssemblyAngularVelocity
-		root.AssemblyAngularVelocity = Vector3.new(
-			XMode.Enabled and vx or orig.X,
-			YMode.Enabled and vy or orig.Y,
-			ZMode.Enabled and vz or orig.Z
-		)
-	end
-	
-	local lastJitter = 0
-	local fakeAngleActive = false
-	
-	AntiAim = vape.Categories.Blatant:CreateModule({
-		Name = 'AntiAim',
-		Function = function(callback)
-			if callback then
-				AntiAim:Clean(runService.PreSimulation:Connect(function()
-					if not entitylib or not entitylib.isAlive then return end
-	
-					local root = getRoot()
-					if not root then return end
-	
-					local now = os.clock()
-	
-					if Mode.Value == 'Spin' then
-						if Method.Value == 'CFrame' then
-							local hum = getHumanoid()
-							if hum and hum.Sit then return end
-							local val = math.rad((now * (20 * Speed.Value)) % 360)
-							local x, y, z = root.CFrame:ToOrientation()
-							root.CFrame = CFrame.new(root.Position) *
-								CFrame.Angles(XMode.Enabled and val or x,
-												YMode.Enabled and val or y,
-												ZMode.Enabled and val or z)
-						elseif Method.Value == 'RotVelocity' then
-							if getHumanoid() and getHumanoid().Sit then return end
-							setAngularVelocity(Speed.Value, Speed.Value, Speed.Value)
-						end
-	
-					elseif Mode.Value == 'Jitter' then
-						if now - lastJitter >= (1 / math.max(JitterSpeed.Value, 1)) then
-							lastJitter = now
-							local angX = math.rad(math.random(-Range.Value, Range.Value))
-							local angY = math.rad(math.random(-Range.Value, Range.Value))
-							local angZ = math.rad(math.random(-Range.Value, Range.Value))
-							root.CFrame = CFrame.new(root.Position) *
-								CFrame.Angles(XMode.Enabled and angX or 0,
-											YMode.Enabled and angY or 0,
-											ZMode.Enabled and angZ or 0)
-						end
-	
-					elseif Mode.Value == 'LookAngles' then
-						if setLookRemote and setLookRemote:IsA('RemoteEvent') then
-							local pitch = math.rad(math.random(-80, 80))
-							local yaw = math.rad(math.random(-180, 180))
-							local roll = math.rad(math.random(-180, 180))
-							pcall(function()
-								setLookRemote:FireServer(pitch, yaw, roll)
-							end)
-						end
-	
-					elseif Mode.Value == 'FakeAngle' then
-						if now - (fakeAngleActive and 0 or 0) >= (1 / math.max(FakeDelay.Value, 1)) then
-							fakeAngleActive = not fakeAngleActive
-							local angY = fakeAngleActive and math.rad(FakeAngle.Value) or 0
-							root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, angY, 0)
-						end
-					end
-				end))
-			else
-				local root = getRoot()
-				if root then
-					local hum = getHumanoid()
-					if hum then
-						hum.AutoRotate = true
-					end
-				end
-				fakeAngleActive = false
-			end
-		end,
-		Tooltip = 'Disrupts your character aim angles to confuse enemy aim assist.'
-	})
-	
-	Mode = AntiAim:CreateDropdown({
-		Name = 'Mode',
-		List = {'Spin', 'Jitter', 'LookAngles', 'FakeAngle'},
-		Tooltip = 'Spin - Rotates your character continuously\nJitter - Randomly snaps angles\nLookAngles - Manipulates server look angles\nFakeAngle - Alternates between real and fake yaw'
-	})
-	
-	Method = AntiAim:CreateDropdown({
-		Name = 'Spin Method',
-		List = {'CFrame', 'RotVelocity'},
-		Tooltip = 'CFrame - Directly sets character orientation\nRotVelocity - Sets physics angular velocity'
-	})
-	
-	XMode = AntiAim:CreateToggle({
-		Name = 'Spin X',
-		Default = false
-	})
-	
-	YMode = AntiAim:CreateToggle({
-		Name = 'Spin Y',
-		Default = true
-	})
-	
-	ZMode = AntiAim:CreateToggle({
-		Name = 'Spin Z',
-		Default = false
-	})
-	
-	Speed = AntiAim:CreateSlider({
-		Name = 'Spin Speed',
-		Min = 1,
-		Max = 100,
-		Default = 40
-	})
-	
-	Range = AntiAim:CreateSlider({
-		Name = 'Jitter Range',
-		Min = 1,
-		Max = 180,
-		Default = 90,
-		Suffix = function(val)
-			return val == 1 and '°' or '°'
-		end
-	})
-	
-	JitterSpeed = AntiAim:CreateSlider({
-		Name = 'Jitter Rate',
-		Min = 1,
-		Max = 60,
-		Default = 20,
-		Suffix = function(val)
-			return val == 1 and 'hz' or 'hz'
-		end
-	})
-	
-	FakeAngle = AntiAim:CreateSlider({
-		Name = 'Fake Yaw',
-		Min = 1,
-		Max = 360,
-		Default = 90,
-		Suffix = function(val)
-			return val == 1 and '°' or '°'
-		end
-	})
-	
-	FakeDelay = AntiAim:CreateSlider({
-		Name = 'Fake Delay',
-		Min = 1,
-		Max = 60,
-		Default = 20,
-		Suffix = function(val)
-			return val == 1 and 'hz' or 'hz'
-		end
-	})
-	
-	-- Visibility toggles based on mode
-	local function updateVisibility()
-		local isSpin = Mode.Value == 'Spin'
-		local isJitter = Mode.Value == 'Jitter'
-		local isFake = Mode.Value == 'FakeAngle'
-	
-		Method.Object.Visible = isSpin
-		XMode.Object.Visible = isSpin or isJitter
-		YMode.Object.Visible = isSpin or isJitter
-		ZMode.Object.Visible = isSpin or isJitter
-		Speed.Object.Visible = isSpin
-		Range.Object.Visible = isJitter
-		JitterSpeed.Object.Visible = isJitter
-		FakeAngle.Object.Visible = isFake
-		FakeDelay.Object.Visible = isFake
-	end
-	
-	Mode.Function = function(_)
-		updateVisibility()
-	end
-	
-end)
-
-run(function()
 	local KillAura
 	local Targets
 	local AttackRange
@@ -739,507 +505,6 @@ run(function()
 end)
 
 run(function()
-	local BulletTracers
-	local Mode
-	local Material
-	local Color
-	local Lifetime
-	local Thickness
-	local Fade
-	local ModifyGameBullets
-	local drawingobjs = {}
-	local origBulletBeamColor
-	local origBulletLightColor
-	
-	local function getMuzzlePosition(tool)
-		if not tool then
-			return gameCamera.CFrame.Position + (gameCamera.CFrame.LookVector * 2) - Vector3.new(0, 0.5, 0)
-		end
-	
-		local hold = tool:FindFirstChild('Hold')
-		if hold then
-			local effects = hold:FindFirstChild('Effects')
-			if effects and effects:IsA('BasePart') then
-				return effects.Position
-			end
-			local muzzle = hold:FindFirstChild('Muzzle')
-			if muzzle and muzzle:IsA('BasePart') then
-				return muzzle.Position
-			end
-			if hold:IsA('BasePart') then
-				return hold.Position
-			end
-		end
-	
-		local handle = tool:FindFirstChild('Handle')
-		if handle and handle:IsA('BasePart') then
-			return handle.Position
-		end
-	
-		local char = lplr.Character
-		if char and char:FindFirstChild('Head') then
-			return char.Head.Position
-		end
-	
-		return gameCamera.CFrame.Position
-	end
-	
-	local function spawnTracer(origin, target)
-		if not origin or not target then return end
-	
-		local tracerColor = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
-	
-		if Mode.Value == 'Drawing' and Drawing then
-			local obj = Drawing.new('Line')
-			obj.Thickness = math.clamp(Thickness.Value * 15, 1, 10)
-			obj.Color = tracerColor
-			obj.Transparency = Color.Opacity
-			drawingobjs[obj] = {origin, target, os.clock()}
-			task.delay(Lifetime.Value, function()
-				drawingobjs[obj] = nil
-				pcall(function()
-					obj.Visible = false
-					obj:Remove()
-				end)
-			end)
-		else
-			local delta = (target - origin)
-			local dist = delta.Magnitude
-			if dist <= 0.5 then return end
-			if dist > 2000 then dist = 2000 end
-	
-			local part = Instance.new('Part')
-			part.Size = Vector3.new(Thickness.Value, Thickness.Value, dist)
-			part.CFrame = CFrame.lookAt(origin + (delta.Unit * (dist / 2)), target)
-			part.CanCollide = false
-			part.CanQuery = false
-			part.CanTouch = false
-			part.CastShadow = false
-			part.Anchored = true
-			part.Material = Enum.Material[Material.Value] or Enum.Material.Neon
-			part.Color = tracerColor
-			part.Transparency = 1 - Color.Opacity
-			part.Parent = vape.holder or workspace
-	
-			if Fade.Enabled then
-				local tween = tweenService:Create(part, TweenInfo.new(Lifetime.Value, Enum.EasingStyle.Linear), {
-					Transparency = 1
-				})
-				tween.Completed:Connect(function()
-					tween:Destroy()
-				end)
-				tween:Play()
-			end
-	
-			debrisService:AddItem(part, Lifetime.Value)
-		end
-	end
-	
-	local function updateTemplateBullet()
-		if not ModifyGameBullets.Enabled then return end
-		if not Bullet then return end
-	
-		local tracerColor = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
-		local beam = Bullet:FindFirstChild('Beam')
-		if beam and beam:IsA('Beam') then
-			if not origBulletBeamColor then
-				origBulletBeamColor = beam.Color
-			end
-			beam.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, tracerColor),
-				ColorSequenceKeypoint.new(1, tracerColor)
-			})
-			beam.Width0 = Thickness.Value
-			beam.Width1 = Thickness.Value
-		end
-	
-		local light = Bullet:FindFirstChild('Light')
-		if light and light:IsA('PointLight') then
-			if not origBulletLightColor then
-				origBulletLightColor = light.Color
-			end
-			light.Color = tracerColor
-		end
-	end
-	
-	BulletTracers = vape.Categories.Render:CreateModule({
-		Name = 'BulletTracers',
-		Function = function(callback)
-			if callback then
-				updateTemplateBullet()
-	
-				local shootEvent = ServerEvents and ServerEvents:FindFirstChild('Shoot')
-				if shootEvent then
-					local oldFire
-					oldFire = hookfunction(shootEvent.FireServer, function(self, ...)
-						local args = {...}
-						local p546 = args[1]
-						local targetPos = args[2]
-	
-						task.spawn(function()
-							local origin
-							if p546 and typeof(p546) == 'table' and p546.Tool then
-								origin = getMuzzlePosition(p546.Tool)
-							else
-								origin = getMuzzlePosition(getTool())
-							end
-	
-							if typeof(targetPos) == 'Vector3' then
-								spawnTracer(origin, targetPos)
-							end
-						end)
-	
-						return oldFire(self, ...)
-					end)
-	
-					BulletTracers:Clean(function()
-						if oldFire then
-							hookfunction(shootEvent.FireServer, oldFire)
-						end
-					end)
-				end
-	
-				local lastAmmo = {}
-				local function watchTool(tool)
-					if not tool or not tool:IsA('Tool') then return end
-					local ammo = tool:FindFirstChild('AmmoLoaded')
-					if ammo and ammo:IsA('IntValue') then
-						lastAmmo[tool] = ammo.Value
-						local conn = ammo:GetPropertyChangedSignal('Value'):Connect(function()
-							local oldVal = lastAmmo[tool] or ammo.Value
-							if ammo.Value < oldVal then
-								task.spawn(function()
-									local origin = getMuzzlePosition(tool)
-									local mouseRay = gameCamera:ViewportPointToRay(gameCamera.ViewportSize.X / 2, gameCamera.ViewportSize.Y / 2)
-									local rayParams = RaycastParams.new()
-									rayParams.FilterType = Enum.RaycastFilterType.Exclude
-									rayParams.FilterDescendantsInstances = {lplr.Character, gameCamera}
-									local res = workspace:Raycast(mouseRay.Origin, mouseRay.Direction * 1000, rayParams)
-									local target = res and res.Position or (mouseRay.Origin + mouseRay.Direction * 1000)
-									spawnTracer(origin, target)
-								end)
-							end
-							lastAmmo[tool] = ammo.Value
-						end)
-						BulletTracers:Clean(conn)
-					end
-				end
-	
-				local char = lplr.Character
-				if char then
-					for _, v in char:GetChildren() do
-						watchTool(v)
-					end
-					BulletTracers:Clean(char.ChildAdded:Connect(watchTool))
-				end
-	
-				BulletTracers:Clean(lplr.CharacterAdded:Connect(function(newChar)
-					task.wait(0.5)
-					for _, v in newChar:GetChildren() do
-						watchTool(v)
-					end
-					BulletTracers:Clean(newChar.ChildAdded:Connect(watchTool))
-				end))
-	
-				BulletTracers:Clean(workspace.DescendantAdded:Connect(function(v)
-					if not ModifyGameBullets.Enabled then return end
-					if v.Name == 'Bullet' then
-						local tracerColor = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
-						local beam = v:FindFirstChild('Beam')
-						if beam and beam:IsA('Beam') then
-							beam.Color = ColorSequence.new({
-								ColorSequenceKeypoint.new(0, tracerColor),
-								ColorSequenceKeypoint.new(1, tracerColor)
-							})
-							beam.Width0 = Thickness.Value
-							beam.Width1 = Thickness.Value
-						end
-						local light = v:FindFirstChild('Light')
-						if light and light:IsA('PointLight') then
-							light.Color = tracerColor
-						end
-					end
-				end))
-	
-				BulletTracers:Clean(runService.RenderStepped:Connect(function()
-					for obj, data in drawingobjs do
-						local from, vis1 = gameCamera:WorldToViewportPoint(data[1])
-						local to, vis2 = gameCamera:WorldToViewportPoint(data[2])
-						if vis1 or vis2 then
-							obj.Visible = true
-							obj.From = Vector2.new(from.X, from.Y)
-							obj.To = Vector2.new(to.X, to.Y)
-							if Fade.Enabled then
-								local progress = math.clamp((os.clock() - data[3]) / Lifetime.Value, 0, 1)
-								obj.Transparency = Color.Opacity * (1 - progress)
-							end
-						else
-							obj.Visible = false
-						end
-					end
-				end))
-			else
-				for obj in drawingobjs do
-					pcall(function()
-						obj.Visible = false
-						obj:Remove()
-					end)
-				end
-				table.clear(drawingobjs)
-	
-				if Bullet then
-					local beam = Bullet:FindFirstChild('Beam')
-					if beam and beam:IsA('Beam') and origBulletBeamColor then
-						beam.Color = origBulletBeamColor
-					end
-					local light = Bullet:FindFirstChild('Light')
-					if light and light:IsA('PointLight') and origBulletLightColor then
-						light.Color = origBulletLightColor
-					end
-				end
-			end
-		end,
-		Tooltip = 'Draws visible bullet traces and customizes game bullet beams.'
-	})
-	
-	Mode = BulletTracers:CreateDropdown({
-		Name = 'Mode',
-		List = {'3D Beam', 'Drawing'},
-		Default = '3D Beam'
-	})
-	
-	Material = BulletTracers:CreateDropdown({
-		Name = 'Material',
-		List = {'Neon', 'ForceField', 'Glass', 'SmoothPlastic'},
-		Default = 'Neon'
-	})
-	
-	Color = BulletTracers:CreateColorSlider({
-		Name = 'Tracer Color',
-		DefaultHue = 0.08,
-		DefaultSat = 0.9,
-		DefaultValue = 1,
-		DefaultOpacity = 0.8,
-		Function = function()
-			if BulletTracers.Enabled then
-				updateTemplateBullet()
-			end
-		end
-	})
-	
-	Lifetime = BulletTracers:CreateSlider({
-		Name = 'Lifetime',
-		Min = 0.05,
-		Max = 2,
-		Default = 0.35,
-		Decimal = 10,
-		Suffix = function(val)
-			return val == 1 and 'sec' or 'secs'
-		end
-	})
-	
-	Thickness = BulletTracers:CreateSlider({
-		Name = 'Thickness',
-		Min = 0.02,
-		Max = 0.5,
-		Default = 0.1,
-		Decimal = 100,
-		Function = function()
-			if BulletTracers.Enabled then
-				updateTemplateBullet()
-			end
-		end
-	})
-	
-	Fade = BulletTracers:CreateToggle({
-		Name = 'Fade',
-		Default = true
-	})
-	
-	ModifyGameBullets = BulletTracers:CreateToggle({
-		Name = 'Modify In-game Bullets',
-		Default = true,
-		Function = function(callback)
-			if callback and BulletTracers.Enabled then
-				updateTemplateBullet()
-			end
-		end,
-		Tooltip = 'Also modifies the game bullet beams & lights'
-	})
-	
-end)
-
-run(function()
-	local GrenadeTrajectory
-	local Color
-	local LineCount
-	local TrajectoryPoints = {}
-	local LandingMarker
-	
-	local cloneref = cloneref or function(obj) return obj end
-	local runService = cloneref(game:GetService('RunService'))
-	local playersService = cloneref(game:GetService('Players'))
-	local gameCamera = workspace.CurrentCamera
-	local lplr = playersService.LocalPlayer
-	local vape = shared.vape
-	
-	local function getEquippedGrenade()
-		local char = lplr.Character
-		if not char then return nil end
-		for _, tool in pairs(char:GetChildren()) do
-			if tool:IsA('Tool') then
-				if tool:GetAttribute('CanThrow') or tool:GetAttribute('CanLaunchGrenade') or tool.Name:lower():find('grenade') or tool.Name:lower():find('bomb') then
-					return tool
-				end
-			end
-		end
-		return nil
-	end
-	
-	local function cleanTrajectory()
-		for _, p in ipairs(TrajectoryPoints) do
-			p:Destroy()
-		end
-		table.clear(TrajectoryPoints)
-		if LandingMarker then
-			LandingMarker:Destroy()
-			LandingMarker = nil
-		end
-	end
-	
-	local function createPointPart()
-		local part = Instance.new('Part')
-		part.Size = Vector3.new(0.12, 0.12, 1)
-		part.Anchored = true
-		part.CanCollide = false
-		part.CanQuery = false
-		part.CanTouch = false
-		part.Material = Enum.Material.Neon
-		part.Color = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
-		part.Transparency = 1 - Color.Opacity
-		part.Parent = workspace
-		return part
-	end
-	
-	local function updateTrajectory()
-		local tool = getEquippedGrenade()
-		if not tool then
-			cleanTrajectory()
-			return
-		end
-	
-		local char = lplr.Character
-		if not char then return end
-		local head = char:FindFirstChild('Head')
-		if not head then return end
-	
-		local origin = head.Position
-		local lookDir = gameCamera.CFrame.LookVector
-		local velocity = tool:GetAttribute('LauncherVelocity') or 80
-		local gravity = Vector3.new(0, -(tool:GetAttribute('LauncherGravity') or workspace.Gravity), 0)
-	
-		local currentPos = origin
-		local currentVel = lookDir * velocity
-		local dt = 0.04
-		local maxSteps = math.clamp(LineCount.Value, 20, 100)
-	
-		local rayParams = RaycastParams.new()
-		rayParams.FilterDescendantsInstances = {char}
-		rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	
-		local points = {currentPos}
-		local hitPos = nil
-	
-		for i = 1, maxSteps do
-			local nextPos = currentPos + (currentVel * dt) + (0.5 * gravity * dt * dt)
-			local ray = workspace:Raycast(currentPos, nextPos - currentPos, rayParams)
-			if ray then
-				table.insert(points, ray.Position)
-				hitPos = ray.Position
-				break
-			end
-			table.insert(points, nextPos)
-			currentVel = currentVel + (gravity * dt)
-			currentPos = nextPos
-		end
-	
-		-- Render segments
-		local segCount = #points - 1
-		while #TrajectoryPoints > segCount do
-			local last = table.remove(TrajectoryPoints)
-			last:Destroy()
-		end
-		while #TrajectoryPoints < segCount do
-			table.insert(TrajectoryPoints, createPointPart())
-		end
-	
-		for i = 1, segCount do
-			local pA = points[i]
-			local pB = points[i + 1]
-			local part = TrajectoryPoints[i]
-			local dist = (pB - pA).Magnitude
-			part.Size = Vector3.new(0.12, 0.12, dist)
-			part.CFrame = CFrame.lookAt((pA + pB) / 2, pB)
-			part.Color = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
-			part.Transparency = 1 - Color.Opacity
-		end
-	
-		-- Landing circle marker
-		if hitPos then
-			if not LandingMarker then
-				LandingMarker = Instance.new('Part')
-				LandingMarker.Shape = Enum.PartType.Cylinder
-				LandingMarker.Size = Vector3.new(0.1, 4, 4)
-				LandingMarker.Anchored = true
-				LandingMarker.CanCollide = false
-				LandingMarker.CanQuery = false
-				LandingMarker.CanTouch = false
-				LandingMarker.Material = Enum.Material.Neon
-				LandingMarker.Parent = workspace
-			end
-			LandingMarker.Color = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
-			LandingMarker.Transparency = 1 - (Color.Opacity * 0.8)
-			LandingMarker.CFrame = CFrame.new(hitPos) * CFrame.Angles(0, 0, math.rad(90))
-		elseif LandingMarker then
-			LandingMarker:Destroy()
-			LandingMarker = nil
-		end
-	end
-	
-	local category = (vape.Categories and vape.Categories.Render) or vape.Render
-	
-	GrenadeTrajectory = category:CreateModule({
-		Name = 'GrenadeTrajectory',
-		Function = function(callback)
-			if callback then
-				GrenadeTrajectory:Clean(runService.RenderStepped:Connect(function()
-					updateTrajectory()
-				end))
-			else
-				cleanTrajectory()
-			end
-		end,
-		Tooltip = 'Shows predicted flight path and impact point for thrown grenades'
-	})
-	
-	Color = GrenadeTrajectory:CreateColorSlider({
-		Name = 'Trajectory Color',
-		DefaultHue = 0.33,
-		DefaultSat = 0.9,
-		DefaultValue = 1,
-		DefaultOpacity = 0.7
-	})
-	
-	LineCount = GrenadeTrajectory:CreateSlider({
-		Name = 'Precision Steps',
-		Min = 20,
-		Max = 80,
-		Default = 50
-	})
-	
-end)
-
-run(function()
 	local CustomizationChanger
 	local Nation
 	local Uniform
@@ -1247,6 +512,10 @@ run(function()
 	local Hat
 	local FaceDropdown
 	local FacialHairDropdown
+	local HeadCosmeticDropdown
+	local TorsoCosmeticDropdown
+	local ArmCosmeticDropdown
+	local MedalCosmeticDropdown
 	local WeaponSkinDropdown
 	local GhillieToggle
 	local ArmorToggle
@@ -1272,7 +541,14 @@ run(function()
 				weld.C1 = acc.AttachmentPoint or CFrame.new()
 				weld.Parent = head
 			else
-				acc.Parent = char
+				local hum = char:FindFirstChildOfClass('Humanoid')
+				if hum then
+					pcall(function()
+						hum:AddAccessory(acc)
+					end)
+				else
+					acc.Parent = char
+				end
 			end
 		end
 	end
@@ -1413,6 +689,93 @@ run(function()
 			end
 		end
 	
+		-- Cosmetics System (Head, Torso/Cape, Arm, Medal)
+		local cosmeticsFolder = Customization and Customization:FindFirstChild('Accessories') and Customization.Accessories:FindFirstChild('Cosmetics')
+		if cosmeticsFolder then
+			-- Head Cosmetic (Gasmask, Goggles, Balaclava, etc.)
+			if HeadCosmeticDropdown and HeadCosmeticDropdown.Value ~= 'None' then
+				local oldHeadCos = char:FindFirstChild('CustomHeadCosmetic')
+				if oldHeadCos then oldHeadCos:Destroy() end
+				local item = cosmeticsFolder:FindFirstChild(HeadCosmeticDropdown.Value)
+				if item and item:IsA('Accessory') then
+					local clone = item:Clone()
+					clone.Name = 'CustomHeadCosmetic'
+					attachAccessory(char, clone)
+				end
+			else
+				local oldHeadCos = char:FindFirstChild('CustomHeadCosmetic')
+				if oldHeadCos then oldHeadCos:Destroy() end
+			end
+	
+			-- Torso / Cape Cosmetic
+			if TorsoCosmeticDropdown and TorsoCosmeticDropdown.Value ~= 'None' then
+				local oldTorsoCos = char:FindFirstChild('CustomTorsoCosmetic')
+				if oldTorsoCos then oldTorsoCos:Destroy() end
+				local item = cosmeticsFolder:FindFirstChild(TorsoCosmeticDropdown.Value)
+				if item and item:IsA('Accessory') then
+					local clone = item:Clone()
+					clone.Name = 'CustomTorsoCosmetic'
+					attachAccessory(char, clone)
+				end
+			else
+				local oldTorsoCos = char:FindFirstChild('CustomTorsoCosmetic')
+				if oldTorsoCos then oldTorsoCos:Destroy() end
+			end
+	
+			-- Arm Cosmetic (Gloves, Watch, Bandages)
+			if ArmCosmeticDropdown and ArmCosmeticDropdown.Value ~= 'None' then
+				local oldArmCos = char:FindFirstChild('CustomArmCosmetic')
+				if oldArmCos then oldArmCos:Destroy() end
+				local item = cosmeticsFolder:FindFirstChild(ArmCosmeticDropdown.Value)
+				if item and item:IsA('Accessory') then
+					local clone = item:Clone()
+					clone.Name = 'CustomArmCosmetic'
+					attachAccessory(char, clone)
+				end
+			else
+				local oldArmCos = char:FindFirstChild('CustomArmCosmetic')
+				if oldArmCos then oldArmCos:Destroy() end
+			end
+	
+			-- Medal / Valor Cosmetic
+			if MedalCosmeticDropdown and MedalCosmeticDropdown.Value ~= 'None' then
+				local oldMedalCos = char:FindFirstChild('CustomMedalCosmetic')
+				if oldMedalCos then oldMedalCos:Destroy() end
+				local item = cosmeticsFolder:FindFirstChild(MedalCosmeticDropdown.Value)
+				if item and item:IsA('Accessory') then
+					local clone = item:Clone()
+					clone.Name = 'CustomMedalCosmetic'
+					attachAccessory(char, clone)
+				end
+			else
+				local oldMedalCos = char:FindFirstChild('CustomMedalCosmetic')
+				if oldMedalCos then oldMedalCos:Destroy() end
+			end
+		end
+	
+		-- Sync attributes on CustomizationSelections if present
+		pcall(function()
+			local customSelections = lplr:FindFirstChild('CustomizationSelections')
+			if customSelections then
+				local headAcc = customSelections:FindFirstChild('HeadAccessories')
+				if headAcc and HeadCosmeticDropdown and HeadCosmeticDropdown.Value ~= 'None' then
+					headAcc:SetAttribute('Cosmetic1', HeadCosmeticDropdown.Value)
+				end
+				local torsoAcc = customSelections:FindFirstChild('TorsoAccessories')
+				if torsoAcc and TorsoCosmeticDropdown and TorsoCosmeticDropdown.Value ~= 'None' then
+					torsoAcc:SetAttribute('Cosmetic1', TorsoCosmeticDropdown.Value)
+				end
+				local armAcc = customSelections:FindFirstChild('ArmAccessories')
+				if armAcc and ArmCosmeticDropdown and ArmCosmeticDropdown.Value ~= 'None' then
+					armAcc:SetAttribute('Cosmetic1', ArmCosmeticDropdown.Value)
+				end
+				local medalAcc = customSelections:FindFirstChild('MedalAccessories')
+				if medalAcc and MedalCosmeticDropdown and MedalCosmeticDropdown.Value ~= 'None' then
+					medalAcc:SetAttribute('Cosmetic1', MedalCosmeticDropdown.Value)
+				end
+			end
+		end)
+	
 		if GhillieToggle.Enabled then
 			local oldGhillie = char:FindFirstChild('GhillieSuit')
 			if oldGhillie then oldGhillie:Destroy() end
@@ -1478,7 +841,7 @@ run(function()
 				end))
 			end
 		end,
-		Tooltip = 'Change your player uniform, hat, face, facial hair, weapon skin, and armor.'
+		Tooltip = 'Change your player uniform, hat, face, facial hair, cosmetics, weapon skin, and armor.'
 	})
 	
 	Nation = CustomizationChanger:CreateDropdown({
@@ -1607,6 +970,105 @@ run(function()
 			'Walrus Moustache'
 		},
 		Default = 'Default',
+		Function = function()
+			if CustomizationChanger.Enabled then
+				applyCustomization()
+			end
+		end
+	})
+	
+	HeadCosmeticDropdown = CustomizationChanger:CreateDropdown({
+		Name = 'Head Cosmetic',
+		List = {
+			'None',
+			'Gasmask',
+			'M2GasMask',
+			'Tipo Ad Imbuto GasMask',
+			'Balaclava',
+			'Bandana',
+			'Goggles',
+			'Aviation Goggles',
+			'Inuit Snow Goggles',
+			"Dead Men's Goggles",
+			"Dead Men's Mask",
+			'HalloweenSkullMask',
+			'SplatterMask',
+			'Glasses',
+			'Monocle',
+			'Eyepatch',
+			'Eye Bandage',
+			'Jaw Bandage',
+			'Wheat',
+			'Woven Helmet'
+		},
+		Default = 'None',
+		Function = function()
+			if CustomizationChanger.Enabled then
+				applyCustomization()
+			end
+		end
+	})
+	
+	TorsoCosmeticDropdown = CustomizationChanger:CreateDropdown({
+		Name = 'Cape & Torso Cosmetic',
+		List = {
+			'None',
+			'Cape',
+			'Black Pelt Cape',
+			'Grizzly Pelt Cape',
+			'Polar Pelt Cape',
+			'HalloweenTatteredCape',
+			'Season1 Royal Cape',
+			'USIndependenceCape',
+			'OvercoatCape',
+			"Dead Men's Cape",
+			'LeatherJerkin',
+			'Chest Bandage',
+			'Stomach Bandage',
+			'Scarf Large',
+			'Scarf Small',
+			'Fourragere Red',
+			'Fourragere Red&Green',
+			'Fourragere Yellow&Green',
+			'Bratwurst Bandolier',
+			'GrenadePouches'
+		},
+		Default = 'None',
+		Function = function()
+			if CustomizationChanger.Enabled then
+				applyCustomization()
+			end
+		end
+	})
+	
+	ArmCosmeticDropdown = CustomizationChanger:CreateDropdown({
+		Name = 'Arm Cosmetic',
+		List = {
+			'None',
+			'Glove Left',
+			'Glove Right',
+			'Wrist Watch',
+			'Left Arm Bandage',
+			'Right Arm Bandage'
+		},
+		Default = 'None',
+		Function = function()
+			if CustomizationChanger.Enabled then
+				applyCustomization()
+			end
+		end
+	})
+	
+	MedalCosmeticDropdown = CustomizationChanger:CreateDropdown({
+		Name = 'Medal & Valor',
+		List = {
+			'None',
+			'Service Medal',
+			'GoldValorAccessory',
+			'SilverValorAccessory',
+			'Gold Aiguillette'
+		},
+		Default = 'None',
 		Function = function()
 			if CustomizationChanger.Enabled then
 				applyCustomization()
