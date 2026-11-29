@@ -260,7 +260,9 @@ run(function()
 		Name = 'Fast Reload',
 		Default = true,
 		Function = function(callback)
-			FastReloadSlider.Object.Visible = callback
+			if FastReloadSlider and FastReloadSlider.Object then
+				FastReloadSlider.Object.Visible = callback
+			end
 		end
 	})
 	
@@ -271,6 +273,7 @@ run(function()
 		Default = 0.25,
 		Decimal = 100,
 		Darker = true,
+		Visible = true,
 		Suffix = function(val)
 			return 'x'
 		end
@@ -280,7 +283,9 @@ run(function()
 		Name = 'Rapid Fire',
 		Default = false,
 		Function = function(callback)
-			RateOfFireSlider.Object.Visible = callback
+			if RateOfFireSlider and RateOfFireSlider.Object then
+				RateOfFireSlider.Object.Visible = callback
+			end
 		end,
 		Tooltip = 'Increases rate of fire on weapons'
 	})
@@ -291,6 +296,7 @@ run(function()
 		Max = 1200,
 		Default = 850,
 		Darker = true,
+		Visible = false,
 		Suffix = function(val)
 			return ' RPM'
 		end
@@ -465,7 +471,9 @@ run(function()
 	KillAura:CreateToggle({
 		Name = 'Show target',
 		Function = function(callback)
-			BoxAttackColor.Object.Visible = callback
+			if BoxAttackColor and BoxAttackColor.Object then
+				BoxAttackColor.Object.Visible = callback
+			end
 			if callback then
 				for i = 1, 10 do
 					local box = Instance.new('BoxHandleAdornment')
