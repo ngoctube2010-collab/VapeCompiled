@@ -5726,6 +5726,27 @@ run(function()
 		end
 	end
 	
+	local function updateVisibility()
+		if SeparateToolMat and SeparateToolMat.Object and ToolMaterial and ToolMaterial.Object then
+			ToolMaterial.Object.Visible = SeparateToolMat.Enabled
+		end
+		if ColorOverride and ColorOverride.Object then
+			local hasCol = ColorOverride.Enabled
+			if CharColor and CharColor.Object then
+				CharColor.Object.Visible = hasCol
+			end
+			if SeparateToolColor and SeparateToolColor.Object then
+				SeparateToolColor.Object.Visible = hasCol
+			end
+			if ToolColor and ToolColor.Object then
+				ToolColor.Object.Visible = hasCol and (SeparateToolColor and SeparateToolColor.Enabled)
+			end
+		end
+		if TransparencyOverride and TransparencyOverride.Object and Transparency and Transparency.Object then
+			Transparency.Object.Visible = TransparencyOverride.Enabled
+		end
+	end
+	
 	local function modifyPart(part, isTool)
 		if not part:IsA('BasePart') then return end
 	
@@ -5737,17 +5758,19 @@ run(function()
 			}
 		end
 	
-		local matName = isTool and (SeparateToolMat.Enabled and ToolMaterial.Value or CharacterMaterial.Value) or CharacterMaterial.Value
-		if Enum.Material[matName] then
+		local matName = isTool and (SeparateToolMat and SeparateToolMat.Enabled and ToolMaterial and ToolMaterial.Value or (CharacterMaterial and CharacterMaterial.Value)) or (CharacterMaterial and CharacterMaterial.Value)
+		if matName and Enum.Material[matName] then
 			part.Material = Enum.Material[matName]
 		end
 	
-		if ColorOverride.Enabled then
-			local col = isTool and (SeparateToolColor.Enabled and ToolColor or CharColor) or CharColor
-			part.Color = Color3.fromHSV(col.Hue, col.Sat, col.Value)
+		if ColorOverride and ColorOverride.Enabled then
+			local col = isTool and (SeparateToolColor and SeparateToolColor.Enabled and ToolColor or CharColor) or CharColor
+			if col then
+				part.Color = Color3.fromHSV(col.Hue, col.Sat, col.Value)
+			end
 		end
 	
-		if TransparencyOverride.Enabled then
+		if TransparencyOverride and TransparencyOverride.Enabled and Transparency then
 			part.Transparency = Transparency.Value
 		end
 	end
@@ -5772,15 +5795,15 @@ run(function()
 		local isAccessory = desc:FindFirstAncestorWhichIsA('Accessory') ~= nil
 	
 		if isTool then
-			if ToolsToggle.Enabled then
+			if ToolsToggle and ToolsToggle.Enabled then
 				modifyPart(desc, true)
 			end
 		elseif isAccessory then
-			if CharacterToggle.Enabled and AccessoriesToggle.Enabled then
+			if CharacterToggle and CharacterToggle.Enabled and AccessoriesToggle and AccessoriesToggle.Enabled then
 				modifyPart(desc, false)
 			end
 		else
-			if CharacterToggle.Enabled then
+			if CharacterToggle and CharacterToggle.Enabled then
 				modifyPart(desc, false)
 			end
 		end
@@ -5828,11 +5851,11 @@ run(function()
 				local isTool = part:FindFirstAncestorWhichIsA('Tool') ~= nil
 				local isAccessory = part:FindFirstAncestorWhichIsA('Accessory') ~= nil
 	
-				if isTool and not ToolsToggle.Enabled then
+				if isTool and (not ToolsToggle or not ToolsToggle.Enabled) then
 					restorePart(part)
-				elseif isAccessory and (not CharacterToggle.Enabled or not AccessoriesToggle.Enabled) then
+				elseif isAccessory and (not CharacterToggle or not CharacterToggle.Enabled or not AccessoriesToggle or not AccessoriesToggle.Enabled) then
 					restorePart(part)
-				elseif not isTool and not isAccessory and not CharacterToggle.Enabled then
+				elseif not isTool and not isAccessory and (not CharacterToggle or not CharacterToggle.Enabled) then
 					restorePart(part)
 				else
 					modifyPart(part, isTool)
@@ -5852,10 +5875,10 @@ run(function()
 			end
 		end
 	
-		if Mode.Value ~= 'Others' and entitylib.isAlive then
+		if Mode and Mode.Value ~= 'Others' and entitylib.isAlive then
 			rescan(entitylib.character)
 		end
-		if Mode.Value ~= 'Local' then
+		if Mode and Mode.Value ~= 'Local' then
 			for _, ent in entitylib.List do
 				rescan(ent)
 			end
@@ -5866,7 +5889,7 @@ run(function()
 		Name = 'PlayerMaterial',
 		Function = function(callback)
 			if callback then
-				if Mode.Value ~= 'Others' then
+				if Mode and Mode.Value ~= 'Others' then
 					PlayerMaterial:Clean(entitylib.Events.LocalAdded:Connect(addEntity))
 					PlayerMaterial:Clean(entitylib.Events.LocalRemoved:Connect(removeEntity))
 					if entitylib.isAlive then
@@ -5874,7 +5897,7 @@ run(function()
 					end
 				end
 	
-				if Mode.Value ~= 'Local' then
+				if Mode and Mode.Value ~= 'Local' then
 					PlayerMaterial:Clean(entitylib.Events.EntityAdded:Connect(addEntity))
 					PlayerMaterial:Clean(entitylib.Events.EntityRemoved:Connect(removeEntity))
 					for _, ent in entitylib.List do
@@ -5908,7 +5931,7 @@ run(function()
 		Name = 'Mode',
 		List = {'Local', 'Others', 'All'},
 		Function = function()
-			if PlayerMaterial.Enabled then
+			if PlayerMaterial and PlayerMaterial.Enabled then
 				PlayerMaterial:Toggle()
 				PlayerMaterial:Toggle()
 			end
@@ -5942,8 +5965,8 @@ run(function()
 	SeparateToolMat = PlayerMaterial:CreateToggle({
 		Name = 'Separate Tool Material',
 		Default = false,
-		Function = function(callback)
-			ToolMaterial.Object.Visible = callback
+		Function = function()
+			updateVisibility()
 			refresh()
 		end
 	})
@@ -5953,15 +5976,12 @@ run(function()
 		List = materials,
 		Function = refresh
 	})
-	ToolMaterial.Object.Visible = false
 	
 	ColorOverride = PlayerMaterial:CreateToggle({
 		Name = 'Color Override',
 		Default = false,
-		Function = function(callback)
-			CharColor.Object.Visible = callback
-			SeparateToolColor.Object.Visible = callback
-			ToolColor.Object.Visible = callback and SeparateToolColor.Enabled
+		Function = function()
+			updateVisibility()
 			refresh()
 		end
 	})
@@ -5970,29 +5990,26 @@ run(function()
 		Name = 'Character Color',
 		Function = refresh
 	})
-	CharColor.Object.Visible = false
 	
 	SeparateToolColor = PlayerMaterial:CreateToggle({
 		Name = 'Separate Tool Color',
 		Default = false,
-		Function = function(callback)
-			ToolColor.Object.Visible = callback and ColorOverride.Enabled
+		Function = function()
+			updateVisibility()
 			refresh()
 		end
 	})
-	SeparateToolColor.Object.Visible = false
 	
 	ToolColor = PlayerMaterial:CreateColorSlider({
 		Name = 'Tool Color',
 		Function = refresh
 	})
-	ToolColor.Object.Visible = false
 	
 	TransparencyOverride = PlayerMaterial:CreateToggle({
 		Name = 'Transparency Override',
 		Default = false,
-		Function = function(callback)
-			Transparency.Object.Visible = callback
+		Function = function()
+			updateVisibility()
 			refresh()
 		end
 	})
@@ -6005,7 +6022,8 @@ run(function()
 		Decimal = 100,
 		Function = refresh
 	})
-	Transparency.Object.Visible = false
+	
+	updateVisibility()
 	
 end)
 
@@ -9210,6 +9228,31 @@ run(function()
 		end
 	end
 	
+	local function updateVisibility()
+		if not (Style and Style.Object) then return end
+		local isEnt = Style.Value == 'Entrenched'
+		local isCustom = Preset and Preset.Value == 'Custom'
+	
+		if Texture and Texture.Object then
+			Texture.Object.Visible = not isEnt
+		end
+		if Preset and Preset.Object then
+			Preset.Object.Visible = isEnt
+		end
+		if CapeMaterial and CapeMaterial.Object then
+			CapeMaterial.Object.Visible = isEnt
+		end
+		if CollarToggle and CollarToggle.Object then
+			CollarToggle.Object.Visible = isEnt
+		end
+		if CapeColor and CapeColor.Object then
+			CapeColor.Object.Visible = isEnt and isCustom
+		end
+		if CollarColor and CollarColor.Object then
+			CollarColor.Object.Visible = isEnt and isCustom and (CollarToggle and CollarToggle.Enabled)
+		end
+	end
+	
 	local function createMotor(char)
 		if not part then return end
 		if motor then
@@ -9221,7 +9264,7 @@ run(function()
 			collarWeld = nil
 		end
 	
-		local torso = char.Character:FindFirstChild('UpperTorso') or char.Character:FindFirstChild('Torso') or char.RootPart
+		local torso = char.Character and (char.Character:FindFirstChild('UpperTorso') or char.Character:FindFirstChild('Torso') or char.RootPart)
 		if not torso then return end
 	
 		part.Parent = gameCamera
@@ -9257,8 +9300,8 @@ run(function()
 				local isEntrenched = Style and Style.Value == 'Entrenched'
 	
 				if isEntrenched then
-					local pinfo = presets[Preset.Value] or presets['Standard']
-					local capeCol = (Preset.Value == 'Custom' and CapeColor) and Color3.fromHSV(CapeColor.Hue, CapeColor.Sat, CapeColor.Value) or pinfo.Color
+					local pinfo = (Preset and presets[Preset.Value]) or presets['Standard']
+					local capeCol = (Preset and Preset.Value == 'Custom' and CapeColor) and Color3.fromHSV(CapeColor.Hue, CapeColor.Sat, CapeColor.Value) or pinfo.Color
 					local colMeshId = pinfo.MeshId
 					local colMat = (CapeMaterial and Enum.Material[CapeMaterial.Value]) or Enum.Material.Fabric
 	
@@ -9282,7 +9325,7 @@ run(function()
 					Cape:Clean(part)
 	
 					if CollarToggle and CollarToggle.Enabled then
-						local collarCol = (Preset.Value == 'Custom' and CollarColor) and Color3.fromHSV(CollarColor.Hue, CollarColor.Sat, CollarColor.Value) or pinfo.CollarColor
+						local collarCol = (Preset and Preset.Value == 'Custom' and CollarColor) and Color3.fromHSV(CollarColor.Hue, CollarColor.Sat, CollarColor.Value) or pinfo.CollarColor
 						collarPart = Instance.new('Part')
 						collarPart.Size = Vector3.new(1.8, 0.6, 1.8)
 						collarPart.CanCollide = false
@@ -9319,9 +9362,10 @@ run(function()
 					capesurface.Adornee = part
 					capesurface.Parent = part
 	
-					if Texture.Value:find('.webm') then
+					local texVal = Texture and Texture.Value or ''
+					if texVal:find('.webm') then
 						local decal = Instance.new('VideoFrame')
-						decal.Video = getcustomasset(Texture.Value)
+						decal.Video = getcustomasset(texVal)
 						decal.Size = UDim2.fromScale(1, 1)
 						decal.BackgroundTransparency = 1
 						decal.Looped = true
@@ -9329,7 +9373,7 @@ run(function()
 						decal:Play()
 					else
 						local decal = Instance.new('ImageLabel')
-						decal.Image = Texture.Value ~= '' and (Texture.Value:find('rbxasset') and Texture.Value or getcustomasset(Texture.Value)) or 'rbxassetid://14637958134'
+						decal.Image = texVal ~= '' and (texVal:find('rbxasset') and texVal or getcustomasset(texVal)) or 'rbxassetid://14637958134'
 						decal.Size = UDim2.fromScale(1, 1)
 						decal.BackgroundTransparency = 1
 						decal.Parent = capesurface
@@ -9344,7 +9388,7 @@ run(function()
 				end
 	
 				Cape:Clean(runService.RenderStepped:Connect(function()
-					if motor and entitylib.isAlive then
+					if motor and entitylib.isAlive and entitylib.character and entitylib.character.RootPart then
 						local velo = math.min(entitylib.character.RootPart.Velocity.Magnitude, 90)
 						motor.DesiredAngle = math.rad(6) + math.rad(velo) + (velo > 1 and math.abs(math.cos(tick() * 5)) / 3 or 0)
 					end
@@ -9374,14 +9418,8 @@ run(function()
 	Style = Cape:CreateDropdown({
 		Name = 'Style',
 		List = {'Classic', 'Entrenched'},
-		Function = function(val)
-			local isEnt = val == 'Entrenched'
-			Texture.Object.Visible = not isEnt
-			Preset.Object.Visible = isEnt
-			CapeMaterial.Object.Visible = isEnt
-			CollarToggle.Object.Visible = isEnt
-			CapeColor.Object.Visible = isEnt and Preset.Value == 'Custom'
-			CollarColor.Object.Visible = isEnt and CollarToggle.Enabled and Preset.Value == 'Custom'
+		Function = function()
+			updateVisibility()
 			restart()
 		end
 	})
@@ -9394,50 +9432,46 @@ run(function()
 	Preset = Cape:CreateDropdown({
 		Name = 'Preset',
 		List = {'Standard', 'Black Pelt', 'Grizzly Pelt', 'Polar Pelt', 'Royal', 'US Independence', 'Dead Men', 'Custom'},
-		Function = function(val)
-			CapeColor.Object.Visible = val == 'Custom'
-			CollarColor.Object.Visible = CollarToggle.Enabled and val == 'Custom'
+		Function = function()
+			updateVisibility()
 			restart()
 		end
 	})
-	Preset.Object.Visible = false
 	
 	CapeMaterial = Cape:CreateDropdown({
 		Name = 'Cape Material',
 		List = {'Fabric', 'SmoothPlastic', 'ForceField', 'Neon', 'DiamondPlate', 'Metal', 'Glass'},
 		Function = restart
 	})
-	CapeMaterial.Object.Visible = false
 	
 	CollarToggle = Cape:CreateToggle({
 		Name = 'Collar',
 		Default = true,
-		Function = function(callback)
-			CollarColor.Object.Visible = callback and Preset.Value == 'Custom'
+		Function = function()
+			updateVisibility()
 			restart()
 		end
 	})
-	CollarToggle.Object.Visible = false
 	
 	CapeColor = Cape:CreateColorSlider({
 		Name = 'Cape Color',
 		Function = function(hue, sat, val)
-			if part and Style.Value == 'Entrenched' and Preset.Value == 'Custom' then
+			if part and Style and Style.Value == 'Entrenched' and Preset and Preset.Value == 'Custom' then
 				part.Color = Color3.fromHSV(hue, sat, val)
 			end
 		end
 	})
-	CapeColor.Object.Visible = false
 	
 	CollarColor = Cape:CreateColorSlider({
 		Name = 'Collar Color',
 		Function = function(hue, sat, val)
-			if collarPart and Style.Value == 'Entrenched' and Preset.Value == 'Custom' then
+			if collarPart and Style and Style.Value == 'Entrenched' and Preset and Preset.Value == 'Custom' then
 				collarPart.Color = Color3.fromHSV(hue, sat, val)
 			end
 		end
 	})
-	CollarColor.Object.Visible = false
+	
+	updateVisibility()
 	
 end)
 
