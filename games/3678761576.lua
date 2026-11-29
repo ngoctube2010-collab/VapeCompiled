@@ -514,6 +514,7 @@ run(function()
 	local FacialHairDropdown
 	local HeadCosmeticDropdown
 	local TorsoCosmeticDropdown
+	local CapeMod
 	local ArmCosmeticDropdown
 	local MedalCosmeticDropdown
 	local WeaponSkinDropdown
@@ -521,6 +522,30 @@ run(function()
 	local ArmorToggle
 	local WebbingToggle
 	local AutoApplyToggle
+	
+	-- Track all items we've applied so we can remove them cleanly
+	local appliedItems = {}
+	
+	local function trackItem(name, instance)
+		if appliedItems[name] then
+			pcall(function() appliedItems[name]:Destroy() end)
+		end
+		appliedItems[name] = instance
+	end
+	
+	local function removeItem(name)
+		if appliedItems[name] then
+			pcall(function() appliedItems[name]:Destroy() end)
+			appliedItems[name] = nil
+		end
+	end
+	
+	local function removeAllItems()
+		for name, inst in appliedItems do
+			pcall(function() inst:Destroy() end)
+		end
+		table.clear(appliedItems)
+	end
 	
 	local function attachAccessory(char, acc)
 		if not char or not acc then return end
@@ -569,6 +594,9 @@ run(function()
 	local function applyCustomization()
 		local char = lplr.Character
 		if not char or not char:FindFirstChild('HumanoidRootPart') then return end
+	
+		-- Remove all previously applied custom items first
+		removeAllItems()
 	
 		local vis = char:FindFirstChild('Visualised')
 		if vis then
@@ -619,6 +647,7 @@ run(function()
 					end
 	
 					if Hat.Value ~= 'Default' then
+						-- Remove any existing hats on the character
 						for _, old in char:GetChildren() do
 							if old.Name == 'Hat' or (old:IsA('Accessory') and old:GetAttribute('Hat') == true) then
 								old:Destroy()
@@ -645,23 +674,22 @@ run(function()
 							newHat.Name = 'Hat'
 							newHat:SetAttribute('Hat', true)
 							attachAccessory(char, newHat)
+							trackItem('Hat', newHat)
 						end
 					end
 	
 					if WebbingToggle.Enabled and roleFolder:FindFirstChild('Webbing') and roleFolder.Webbing.Value then
-						local oldWebbing = char:FindFirstChild('Webbing')
-						if oldWebbing then oldWebbing:Destroy() end
 						local newWebbing = roleFolder.Webbing.Value:Clone()
 						newWebbing.Name = 'Webbing'
 						attachAccessory(char, newWebbing)
+						trackItem('Webbing', newWebbing)
 					end
 	
 					if ArmorToggle.Enabled and nationFolder:FindFirstChild('Armor') and nationFolder.Armor.Value then
-						local oldArmor = char:FindFirstChild('Armor')
-						if oldArmor then oldArmor:Destroy() end
 						local newArmor = nationFolder.Armor.Value:Clone()
 						newArmor.Name = 'Armor'
 						attachAccessory(char, newArmor)
+						trackItem('Armor', newArmor)
 					end
 				end
 			end
@@ -676,15 +704,18 @@ run(function()
 			end
 		end
 	
-		if FacialHairDropdown.Value ~= 'Default' and Customization and Customization:FindFirstChild('Accessories') and Customization.Accessories:FindFirstChild('FacialHair') then
+		if FacialHairDropdown.Value ~= 'Default' then
+			-- Remove any existing facial hair
 			local oldFh = char:FindFirstChild('FacialHair')
 			if oldFh then oldFh:Destroy() end
-			if FacialHairDropdown.Value ~= 'None' then
+	
+			if FacialHairDropdown.Value ~= 'None' and Customization and Customization:FindFirstChild('Accessories') and Customization.Accessories:FindFirstChild('FacialHair') then
 				local fhObj = Customization.Accessories.FacialHair:FindFirstChild(FacialHairDropdown.Value)
 				if fhObj then
 					local newFh = fhObj:Clone()
 					newFh.Name = 'FacialHair'
 					attachAccessory(char, newFh)
+					trackItem('FacialHair', newFh)
 				end
 			end
 		end
@@ -694,62 +725,57 @@ run(function()
 		if cosmeticsFolder then
 			-- Head Cosmetic (Gasmask, Goggles, Balaclava, etc.)
 			if HeadCosmeticDropdown and HeadCosmeticDropdown.Value ~= 'None' then
-				local oldHeadCos = char:FindFirstChild('CustomHeadCosmetic')
-				if oldHeadCos then oldHeadCos:Destroy() end
 				local item = cosmeticsFolder:FindFirstChild(HeadCosmeticDropdown.Value)
 				if item and item:IsA('Accessory') then
 					local clone = item:Clone()
 					clone.Name = 'CustomHeadCosmetic'
 					attachAccessory(char, clone)
+					trackItem('CustomHeadCosmetic', clone)
 				end
-			else
-				local oldHeadCos = char:FindFirstChild('CustomHeadCosmetic')
-				if oldHeadCos then oldHeadCos:Destroy() end
 			end
 	
-			-- Torso / Cape Cosmetic
+			-- Torso Cosmetic (Bandages, Scarfs, Fourragere, Pouches, Jerkin)
 			if TorsoCosmeticDropdown and TorsoCosmeticDropdown.Value ~= 'None' then
-				local oldTorsoCos = char:FindFirstChild('CustomTorsoCosmetic')
-				if oldTorsoCos then oldTorsoCos:Destroy() end
 				local item = cosmeticsFolder:FindFirstChild(TorsoCosmeticDropdown.Value)
 				if item and item:IsA('Accessory') then
 					local clone = item:Clone()
 					clone.Name = 'CustomTorsoCosmetic'
 					attachAccessory(char, clone)
+					trackItem('CustomTorsoCosmetic', clone)
 				end
-			else
-				local oldTorsoCos = char:FindFirstChild('CustomTorsoCosmetic')
-				if oldTorsoCos then oldTorsoCos:Destroy() end
+			end
+	
+			-- Cape Mod (separate from torso cosmetic, can stack)
+			if CapeMod and CapeMod.Value ~= 'None' then
+				local item = cosmeticsFolder:FindFirstChild(CapeMod.Value)
+				if item and item:IsA('Accessory') then
+					local clone = item:Clone()
+					clone.Name = 'CustomCape'
+					attachAccessory(char, clone)
+					trackItem('CustomCape', clone)
+				end
 			end
 	
 			-- Arm Cosmetic (Gloves, Watch, Bandages)
 			if ArmCosmeticDropdown and ArmCosmeticDropdown.Value ~= 'None' then
-				local oldArmCos = char:FindFirstChild('CustomArmCosmetic')
-				if oldArmCos then oldArmCos:Destroy() end
 				local item = cosmeticsFolder:FindFirstChild(ArmCosmeticDropdown.Value)
 				if item and item:IsA('Accessory') then
 					local clone = item:Clone()
 					clone.Name = 'CustomArmCosmetic'
 					attachAccessory(char, clone)
+					trackItem('CustomArmCosmetic', clone)
 				end
-			else
-				local oldArmCos = char:FindFirstChild('CustomArmCosmetic')
-				if oldArmCos then oldArmCos:Destroy() end
 			end
 	
 			-- Medal / Valor Cosmetic
 			if MedalCosmeticDropdown and MedalCosmeticDropdown.Value ~= 'None' then
-				local oldMedalCos = char:FindFirstChild('CustomMedalCosmetic')
-				if oldMedalCos then oldMedalCos:Destroy() end
 				local item = cosmeticsFolder:FindFirstChild(MedalCosmeticDropdown.Value)
 				if item and item:IsA('Accessory') then
 					local clone = item:Clone()
 					clone.Name = 'CustomMedalCosmetic'
 					attachAccessory(char, clone)
+					trackItem('CustomMedalCosmetic', clone)
 				end
-			else
-				local oldMedalCos = char:FindFirstChild('CustomMedalCosmetic')
-				if oldMedalCos then oldMedalCos:Destroy() end
 			end
 		end
 	
@@ -762,8 +788,13 @@ run(function()
 					headAcc:SetAttribute('Cosmetic1', HeadCosmeticDropdown.Value)
 				end
 				local torsoAcc = customSelections:FindFirstChild('TorsoAccessories')
-				if torsoAcc and TorsoCosmeticDropdown and TorsoCosmeticDropdown.Value ~= 'None' then
-					torsoAcc:SetAttribute('Cosmetic1', TorsoCosmeticDropdown.Value)
+				if torsoAcc then
+					if TorsoCosmeticDropdown and TorsoCosmeticDropdown.Value ~= 'None' then
+						torsoAcc:SetAttribute('Cosmetic1', TorsoCosmeticDropdown.Value)
+					end
+					if CapeMod and CapeMod.Value ~= 'None' then
+						torsoAcc:SetAttribute('Cosmetic2', CapeMod.Value)
+					end
 				end
 				local armAcc = customSelections:FindFirstChild('ArmAccessories')
 				if armAcc and ArmCosmeticDropdown and ArmCosmeticDropdown.Value ~= 'None' then
@@ -777,9 +808,6 @@ run(function()
 		end)
 	
 		if GhillieToggle.Enabled then
-			local oldGhillie = char:FindFirstChild('GhillieSuit')
-			if oldGhillie then oldGhillie:Destroy() end
-	
 			local ghillieAsset
 			pcall(function()
 				local classSystem = replicatedStorage:FindFirstChild('ClassSystem')
@@ -794,6 +822,7 @@ run(function()
 				local newG = ghillieAsset:Clone()
 				newG.Name = 'GhillieSuit'
 				attachAccessory(char, newG)
+				trackItem('GhillieSuit', newG)
 			end
 		end
 	
@@ -839,9 +868,12 @@ run(function()
 						end
 					end))
 				end))
+			else
+				-- Module disabled: remove everything we applied
+				removeAllItems()
 			end
 		end,
-		Tooltip = 'Change your player uniform, hat, face, facial hair, cosmetics, weapon skin, and armor.'
+		Tooltip = 'Change your player uniform, hat, face, facial hair, cosmetics, cape, weapon skin, and armor.'
 	})
 	
 	Nation = CustomizationChanger:CreateDropdown({
@@ -1010,18 +1042,9 @@ run(function()
 	})
 	
 	TorsoCosmeticDropdown = CustomizationChanger:CreateDropdown({
-		Name = 'Cape & Torso Cosmetic',
+		Name = 'Torso Cosmetic',
 		List = {
 			'None',
-			'Cape',
-			'Black Pelt Cape',
-			'Grizzly Pelt Cape',
-			'Polar Pelt Cape',
-			'HalloweenTatteredCape',
-			'Season1 Royal Cape',
-			'USIndependenceCape',
-			'OvercoatCape',
-			"Dead Men's Cape",
 			'LeatherJerkin',
 			'Chest Bandage',
 			'Stomach Bandage',
@@ -1032,6 +1055,28 @@ run(function()
 			'Fourragere Yellow&Green',
 			'Bratwurst Bandolier',
 			'GrenadePouches'
+		},
+		Default = 'None',
+		Function = function()
+			if CustomizationChanger.Enabled then
+				applyCustomization()
+			end
+		end
+	})
+	
+	CapeMod = CustomizationChanger:CreateDropdown({
+		Name = 'Cape',
+		List = {
+			'None',
+			'Cape',
+			'Black Pelt Cape',
+			'Grizzly Pelt Cape',
+			'Polar Pelt Cape',
+			'HalloweenTatteredCape',
+			'Season1 Royal Cape',
+			'USIndependenceCape',
+			'OvercoatCape',
+			"Dead Men's Cape"
 		},
 		Default = 'None',
 		Function = function()
