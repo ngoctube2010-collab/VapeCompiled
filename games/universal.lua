@@ -8937,8 +8937,8 @@ run(function()
 			Haze = 'Number'
 		},
 		Clouds = {
-			Cover = 'Slider',
-			Density = 'Slider',
+			Cover = 'Number',
+			Density = 'Number',
 			Color = 'Color'
 		},
 		BloomEffect = {
@@ -9025,7 +9025,7 @@ run(function()
 							if v2.Type == 'ColorSlider' then
 								obj[i2] = Color3.fromHSV(v2.Hue, v2.Sat, v2.Value)
 							else
-								obj[i2] = (apidump[i][i2] ~= 'Number' and apidump[i][i2] ~= 'Slider') and v2.Value or tonumber(v2.Value) or 0
+								obj[i2] = apidump[i][i2] ~= 'Number' and v2.Value or tonumber(v2.Value) or 0
 							end
 						end
 						obj.Parent = i == 'Clouds' and terrain or lightingService
@@ -9084,32 +9084,7 @@ run(function()
 		})
 	
 		for i2, v2 in v do
-			if v2 == 'Slider' then
-				local defVal = 0.5
-				if i == 'Clouds' and i2 == 'Density' then
-					defVal = 0.7
-				end
-				Toggles[i].Objects[i2] = Atmosphere:CreateSlider({
-					Name = i2,
-					Min = 0,
-					Max = 1,
-					Default = defVal,
-					Decimal = 100,
-					Function = function(val)
-						if Atmosphere.Enabled then
-							for _, obj in newobjects do
-								if obj:IsA(i) then
-									pcall(function()
-										obj[i2] = val
-									end)
-								end
-							end
-						end
-					end,
-					Darker = true,
-					Visible = false
-				})
-			elseif v2 == 'Text' or v2 == 'Number' then
+			if v2 == 'Text' or v2 == 'Number' then
 				local defVal = '0'
 				if i == 'Clouds' then
 					if i2 == 'Cover' then defVal = '0.5' end

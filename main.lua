@@ -38,6 +38,7 @@ local function downloadFile(path, func)
 end
 
 local function finishLoading()
+	if not vape or not vape.Load then return end
 	vape.Init = nil
 	vape:Load()
 	task.spawn(function()
