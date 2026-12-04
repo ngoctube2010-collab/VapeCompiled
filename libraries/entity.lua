@@ -457,6 +457,8 @@ entitylib.start = function()
 		entitylib.addPlayer(player)
 	end
 
+	entitylib.Running = true
+
 	task.spawn(function()
 		for _, inst in workspace:GetDescendants() do
 			if not entitylib.Running then break end
@@ -465,8 +467,6 @@ entitylib.start = function()
 			end
 		end
 	end)
-
-	entitylib.Running = true
 end
 
 entitylib.stop = function()
