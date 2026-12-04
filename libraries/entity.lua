@@ -400,6 +400,21 @@ entitylib.removePlayer = function(plr)
 	entitylib.removeEntity(plr)
 end
 
+entitylib.addNPC = function(char)
+	if not char or not char:IsA('Model') or char == workspace then
+		return
+	end
+	if playersService:GetPlayerFromCharacter(char) then
+		return
+	end
+	if entitylib.getEntity(char) or entitylib.EntityThreads[char] then
+		return
+	end
+	if char:FindFirstChildOfClass('Humanoid') then
+		entitylib.addEntity(char)
+	end
+end
+
 entitylib.start = function()
 	if entitylib.Running then
 		entitylib.stop()
@@ -412,6 +427,27 @@ entitylib.start = function()
 		playersService.PlayerRemoving:Connect(function(player)
 			entitylib.removePlayer(player)
 		end),
+		workspace.DescendantAdded:Connect(function(inst)
+			if inst:IsA('Humanoid') then
+				local char = inst.Parent
+				if char and char:IsA('Model') then
+					task.defer(function()
+						if char.Parent and inst.Parent == char then
+							entitylib.addNPC(char)
+						end
+					end)
+				end
+			end
+		end),
+		workspace.DescendantRemoving:Connect(function(inst)
+			local char = inst:IsA('Humanoid') and inst.Parent or (inst:IsA('Model') and inst or nil)
+			if char then
+				local entity = entitylib.getEntity(char)
+				if entity and entity.NPC then
+					entitylib.removeEntity(char)
+				end
+			end
+		end),
 		workspace:GetPropertyChangedSignal('CurrentCamera'):Connect(function()
 			gameCamera = cloneref(workspace.CurrentCamera or workspace:FindFirstChildWhichIsA('Camera') or Instance.new('Camera'))
 		end)
@@ -420,6 +456,15 @@ entitylib.start = function()
 	for _, player in playersService:GetPlayers() do
 		entitylib.addPlayer(player)
 	end
+
+	task.spawn(function()
+		for _, inst in workspace:GetDescendants() do
+			if not entitylib.Running then break end
+			if inst:IsA('Humanoid') and inst.Parent and inst.Parent:IsA('Model') then
+				entitylib.addNPC(inst.Parent)
+			end
+		end
+	end)
 
 	entitylib.Running = true
 end
