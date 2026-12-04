@@ -404,6 +404,9 @@ entitylib.addNPC = function(char)
 	if not char or not char:IsA('Model') or char == workspace then
 		return
 	end
+	if char:GetAttribute('VapeIgnoreEntity') or (gameCamera and char:IsDescendantOf(gameCamera)) then
+		return
+	end
 	if playersService:GetPlayerFromCharacter(char) then
 		return
 	end
