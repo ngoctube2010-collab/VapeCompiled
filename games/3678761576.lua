@@ -505,6 +505,323 @@ run(function()
 end)
 
 run(function()
+	local AimLines
+	local EnemiesOnly
+	local IncludeSelf
+	local LineColor
+	local LineWidth
+	local MaxRange
+	
+	local lines = {}
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.RespectCanCollide = true
+	rayParams.IgnoreWater = true
+	
+	local ignoredToolTypes = {
+		Binoculars = true
+	}
+	
+	local function getAimRay(char)
+		local tool = char:FindFirstChildWhichIsA('Tool')
+		if tool then
+			local toolType = tool:GetAttribute('ToolType')
+			if typeof(toolType) == 'string' and ignoredToolTypes[toolType] then
+				return nil, nil
+			end
+	
+			local hold = tool:FindFirstChild('Hold')
+			local aimPoint = hold and hold:FindFirstChild('AimPoint')
+			if aimPoint and aimPoint:IsA('Attachment') then
+				local cf = aimPoint.WorldCFrame
+				local dir = cf.LookVector
+				local origin = cf.Position
+				local effects = hold:FindFirstChild('Effects')
+				if effects and effects:IsA('Attachment') then
+					local proj = (effects.WorldPosition - origin):Dot(dir)
+					origin = origin + dir * math.max(proj, 0)
+				end
+				return origin, dir
+			end
+		end
+	
+		return nil, nil
+	end
+	
+	local function createLine()
+		local startAtt = Instance.new('Attachment')
+		startAtt.Name = 'VapeAimLineStart'
+		local endAtt = Instance.new('Attachment')
+		endAtt.Name = 'VapeAimLineEnd'
+	
+		local beam = Instance.new('Beam')
+		beam.Name = 'VapeAimLineBeam'
+		beam.Attachment0 = startAtt
+		beam.Attachment1 = endAtt
+		beam.Color = ColorSequence.new(Color3.fromHSV(LineColor.Hue, LineColor.Sat, LineColor.Value))
+		beam.Transparency = NumberSequence.new(0)
+		beam.Width0 = LineWidth.Value
+		beam.Width1 = LineWidth.Value
+		beam.LightEmission = 1
+		beam.LightInfluence = 0
+		beam.Segments = 1
+		beam.FaceCamera = true
+		beam.Enabled = false
+	
+		for _, obj in {startAtt, endAtt, beam} do
+			collectionService:AddTag(obj, 'VapeAimLine')
+			obj.Parent = workspace.Terrain
+		end
+	
+		return {
+			Beam = beam,
+			StartAttachment = startAtt,
+			EndAttachment = endAtt
+		}
+	end
+	
+	local function destroyLine(plr)
+		local entry = lines[plr]
+		if entry then
+			lines[plr] = nil
+			pcall(function()
+				entry.Beam:Destroy()
+				entry.StartAttachment:Destroy()
+				entry.EndAttachment:Destroy()
+			end)
+		end
+	end
+	
+	local function clearAllLines()
+		for plr in lines do
+			destroyLine(plr)
+		end
+		for _, obj in collectionService:GetTagged('VapeAimLine') do
+			pcall(function()
+				obj:Destroy()
+			end)
+		end
+	end
+	
+	AimLines = vape.Categories.Render:CreateModule({
+		Name = 'AimLines',
+		Function = function(callback)
+			if callback then
+				AimLines:Clean(clearAllLines)
+				AimLines:Clean(playersService.PlayerRemoving:Connect(destroyLine))
+	
+				AimLines:Clean(runService.RenderStepped:Connect(function()
+					local col = Color3.fromHSV(LineColor.Hue, LineColor.Sat, LineColor.Value)
+					local width = LineWidth.Value
+					local dist = MaxRange.Value
+	
+					for _, plr in playersService:GetPlayers() do
+						if plr == lplr and not IncludeSelf.Enabled then
+							destroyLine(plr)
+							continue
+						end
+						if EnemiesOnly.Enabled and not isEnemy(plr) then
+							destroyLine(plr)
+							continue
+						end
+	
+						local char = plr.Character
+						local origin, dir = char and getAimRay(char)
+						if origin and dir then
+							local entry = lines[plr]
+							if not entry then
+								entry = createLine()
+								lines[plr] = entry
+							end
+	
+							rayParams.FilterDescendantsInstances = {char}
+							local result = workspace:Raycast(origin, dir * dist, rayParams)
+							local endPos = result and result.Position or (origin + dir * dist)
+	
+							entry.StartAttachment.WorldPosition = origin
+							entry.EndAttachment.WorldPosition = endPos
+							entry.Beam.Color = ColorSequence.new(col)
+							entry.Beam.Width0 = width
+							entry.Beam.Width1 = width
+							entry.Beam.Enabled = true
+						elseif lines[plr] then
+							lines[plr].Beam.Enabled = false
+						end
+					end
+				end))
+			end
+		end,
+		Tooltip = 'Draws aim beams from players weapons'
+	})
+	EnemiesOnly = AimLines:CreateToggle({
+		Name = 'Enemies Only',
+		Default = false
+	})
+	IncludeSelf = AimLines:CreateToggle({
+		Name = 'Include Self',
+		Default = false
+	})
+	LineColor = AimLines:CreateColorSlider({
+		Name = 'Color',
+		DefaultHue = 0,
+		DefaultSat = 1,
+		DefaultValue = 1
+	})
+	LineWidth = AimLines:CreateSlider({
+		Name = 'Width',
+		Min = 0.05,
+		Max = 1,
+		Default = 0.15,
+		Decimal = 100
+	})
+	MaxRange = AimLines:CreateSlider({
+		Name = 'Range',
+		Min = 50,
+		Max = 1500,
+		Default = 500
+	})
+	
+end)
+
+run(function()
+	local SpotTime
+	local SelfIndicator
+	local EnemyTimers
+	local TextColor
+	
+	local selfText
+	local spottedStartTimes = {}
+	local enemyLabels = {}
+	
+	local function hasSpottedGui(char)
+		if not char then return false end
+		return char:FindFirstChild('spottedGui', true) ~= nil
+	end
+	
+	local function removeEnemyLabel(plr)
+		local label = enemyLabels[plr]
+		if label then
+			enemyLabels[plr] = nil
+			pcall(function()
+				label.Visible = false
+				label:Remove()
+			end)
+		end
+		spottedStartTimes[plr] = nil
+	end
+	
+	local function cleanupSpotTime()
+		if selfText then
+			pcall(function()
+				selfText.Visible = false
+				selfText:Remove()
+			end)
+			selfText = nil
+		end
+	
+		for plr in enemyLabels do
+			removeEnemyLabel(plr)
+		end
+		table.clear(spottedStartTimes)
+	end
+	
+	SpotTime = vape.Categories.Render:CreateModule({
+		Name = 'SpotTime',
+		Function = function(callback)
+			if callback then
+				SpotTime:Clean(cleanupSpotTime)
+				SpotTime:Clean(playersService.PlayerRemoving:Connect(removeEnemyLabel))
+	
+				selfText = Drawing.new('Text')
+				selfText.Size = 18
+				selfText.Center = true
+				selfText.Outline = true
+				selfText.Font = 2
+				selfText.Visible = false
+	
+				SpotTime:Clean(runService.RenderStepped:Connect(function()
+					local now = os.clock()
+					local col = Color3.fromHSV(TextColor.Hue, TextColor.Sat, TextColor.Value)
+	
+					if SelfIndicator.Enabled and lplr.Character and hasSpottedGui(lplr.Character) then
+						if not spottedStartTimes[lplr] then
+							spottedStartTimes[lplr] = now
+						end
+						local elapsed = now - spottedStartTimes[lplr]
+						local vp = gameCamera.ViewportSize
+						selfText.Position = Vector2.new(vp.X / 2, vp.Y * 0.16)
+						selfText.Color = col
+						selfText.Text = string.format('SPOTTED (%.1fs)', elapsed)
+						selfText.Visible = true
+					else
+						spottedStartTimes[lplr] = nil
+						if selfText then
+							selfText.Visible = false
+						end
+					end
+	
+					for _, plr in playersService:GetPlayers() do
+						if plr == lplr then continue end
+	
+						local char = plr.Character
+						local isSpotted = EnemyTimers.Enabled and isEnemy(plr) and isAlive(plr, char) and hasSpottedGui(char)
+	
+						if isSpotted then
+							if not spottedStartTimes[plr] then
+								spottedStartTimes[plr] = now
+							end
+	
+							local head = char:FindFirstChild('Head') or char:FindFirstChild('HumanoidRootPart')
+							if head then
+								local pos, onScreen = gameCamera:WorldToViewportPoint(head.Position + Vector3.new(0, 3, 0))
+								local label = enemyLabels[plr]
+								if not label then
+									label = Drawing.new('Text')
+									label.Size = 14
+									label.Center = true
+									label.Outline = true
+									label.Font = 2
+									enemyLabels[plr] = label
+								end
+	
+								if onScreen and pos.Z > 0 then
+									label.Position = Vector2.new(pos.X, pos.Y)
+									label.Color = col
+									label.Text = string.format('Spotted %.1fs', now - spottedStartTimes[plr])
+									label.Visible = true
+								else
+									label.Visible = false
+								end
+							elseif enemyLabels[plr] then
+								enemyLabels[plr].Visible = false
+							end
+						else
+							removeEnemyLabel(plr)
+						end
+					end
+				end))
+			end
+		end,
+		Tooltip = 'Shows how long you and spotted enemies have been spotted'
+	})
+	SelfIndicator = SpotTime:CreateToggle({
+		Name = 'Self Indicator',
+		Default = true
+	})
+	EnemyTimers = SpotTime:CreateToggle({
+		Name = 'Enemy Timers',
+		Default = true
+	})
+	TextColor = SpotTime:CreateColorSlider({
+		Name = 'Color',
+		DefaultHue = 0.05,
+		DefaultSat = 1,
+		DefaultValue = 1
+	})
+	
+end)
+
+run(function()
 	local AutoDig
 	local Mode
 	local Range
