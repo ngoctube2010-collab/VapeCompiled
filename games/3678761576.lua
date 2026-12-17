@@ -626,7 +626,10 @@ run(function()
 						end
 	
 						local char = plr.Character
-						local origin, dir = char and getAimRay(char)
+						local origin, dir
+						if char then
+							origin, dir = getAimRay(char)
+						end
 						if origin and dir then
 							local entry = lines[plr]
 							if not entry then
