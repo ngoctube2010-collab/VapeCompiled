@@ -360,6 +360,21 @@ run(function()
 	
 	local module, old
 	local lastSide = Vector3.new(1, 0, 0)
+	local bodyPartNames = {'Head', 'HumanoidRootPart', 'UpperTorso', 'Torso', 'LowerTorso'}
+	
+	local function isBodyExposed(origin, threatChar, localChar)
+		sightParams.FilterDescendantsInstances = {threatChar, localChar, gameCamera}
+		for _, name in bodyPartNames do
+			local part = localChar:FindFirstChild(name)
+			if part and part:IsA('BasePart') then
+				local delta = part.Position - origin
+				if delta.Magnitude < 0.001 or not workspace:Raycast(origin, delta, sightParams) then
+					return true
+				end
+			end
+		end
+		return false
+	end
 	
 	local function isPathClear(root, localPos, dirVec, threatChar)
 		rayCheck.FilterDescendantsInstances = {lplr.Character, gameCamera, threatChar}
@@ -423,12 +438,8 @@ run(function()
 							local perpDist = perpVec.Magnitude
 							if perpDist > radius or perpDist >= bestDist then continue end
 	
-							if Wallcheck.Enabled then
-								sightParams.FilterDescendantsInstances = {char, lplr.Character, gameCamera}
-								local hit = workspace:Raycast(origin, unitDir * proj, sightParams)
-								if hit and (hit.Position - origin).Magnitude < proj - 2 then
-									continue
-								end
+							if Wallcheck.Enabled and not isBodyExposed(origin, char, lplr.Character) then
+								continue
 							end
 	
 							bestDist = perpDist
