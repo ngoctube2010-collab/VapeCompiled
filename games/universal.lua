@@ -1648,7 +1648,45 @@ run(function()
 						NPCs = Target.NPCs.Enabled
 					})
 
-					if mouse1click and (isrbxactive or iswindowactive)() then
+					local serverEvents = replicatedStorage:FindFirstChild('ServerEvents')
+					local shootRemote = serverEvents and serverEvents:FindFirstChild('Shoot')
+					local char = lplr.Character
+					local tool = char and char:FindFirstChildOfClass('Tool')
+
+					if shootRemote and tool and tool:GetAttribute('ToolType') then
+						if entity and clickDelay < os.clock() and tool:GetAttribute('CanFire') ~= false then
+							local targetPart = entity.Head or entity.RootPart
+							if targetPart then
+								local hold = tool:FindFirstChild('Hold')
+								local aimPoint = hold and hold:FindFirstChild('AimPoint')
+								local aimOrigin = (aimPoint and aimPoint:IsA('Attachment') and aimPoint.WorldPosition) or (origin * fireOffset).Position
+								local normal = (aimOrigin - targetPart.Position).Unit
+								local count = tonumber(tool:GetAttribute('Projectiles')) or 1
+								local hits = table.create(count)
+								for i = 1, count do
+									hits[i] = {
+										Instance = targetPart,
+										Position = targetPart.Position,
+										Normal = normal,
+										Material = targetPart.Material
+									}
+								end
+
+								pcall(function()
+									shootRemote:FireServer({
+										Tool = tool,
+										Character = char,
+										Player = lplr
+									}, targetPart.Position, aimOrigin, 0, hits)
+								end)
+
+								local fireDelay = tonumber(tool:GetAttribute('FireDelay'))
+								local rof = tonumber(tool:GetAttribute('rateOfFire'))
+								local weaponDelay = fireDelay or (rof and rof > 0 and (60 / rof)) or 0
+								clickDelay = os.clock() + math.max(AutoFireShootDelay.Value, weaponDelay)
+							end
+						end
+					elseif mouse1click and (isrbxactive or iswindowactive)() then
 						if entity and canClick() then
 							if clickDelay < os.clock() then
 								if mouseClicked then
@@ -1667,6 +1705,9 @@ run(function()
 
 							mouseClicked = false
 						end
+					elseif entity and tool and clickDelay < os.clock() then
+						tool:Activate()
+						clickDelay = os.clock() + AutoFireShootDelay.Value
 					end
 				end
 
