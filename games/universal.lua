@@ -1686,25 +1686,6 @@ run(function()
 								clickDelay = os.clock() + math.max(AutoFireShootDelay.Value, weaponDelay)
 							end
 						end
-					elseif mouse1click and (isrbxactive or iswindowactive)() then
-						if entity and canClick() then
-							if clickDelay < os.clock() then
-								if mouseClicked then
-									mouse1release()
-									clickDelay = os.clock() + AutoFireShootDelay.Value
-								else
-									mouse1press()
-								end
-
-								mouseClicked = not mouseClicked
-							end
-						else
-							if mouseClicked then
-								mouse1release()
-							end
-
-							mouseClicked = false
-						end
 					elseif entity and tool and clickDelay < os.clock() then
 						tool:Activate()
 						clickDelay = os.clock() + AutoFireShootDelay.Value
