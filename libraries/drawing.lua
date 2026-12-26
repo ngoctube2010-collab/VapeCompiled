@@ -14,7 +14,7 @@ if isactor then
 else
 	id, commchannel = create_comm_channel()
 end
-local drawingrefs, queued, thread = {}, {}
+local drawingrefs, realobjs, queued, thread = {}, {}, {}
 isactor = isactor and true or false
 local classes = {
 	Base = {
@@ -86,7 +86,9 @@ commchannel.Event:Connect(function(...)
 			function realobj:Remove()
 				commchannel:Fire(false, 'remove', args[2])
 				drawingrefs[args[2]] = nil
+				realobjs[args[2]] = nil
 			end
+			realobj.Destroy = realobj.Remove
 
 			meta.__index = realobj
 			meta.__newindex = function(_, ind, val)
@@ -98,27 +100,33 @@ commchannel.Event:Connect(function(...)
 				rawset(realobj, i, v)
 			end
 			drawingrefs[args[2]] = proxy
+			realobjs[args[2]] = realobj
 			queued[args[3]] = proxy
 		elseif key == 'update' then
 			for i, v in args[1] do
-				local obj = drawingrefs[i]
-				if obj then
+				local realobj = realobjs[i]
+				if realobj then
 					for propname, prop in v do
-						rawset(obj, propname, prop)
+						rawset(realobj, propname, prop)
 					end
 				end
 			end
 		end
 	else
 		if key == 'new' then
-			local obj = Drawing.new(args[1])
-			local ref = httpService:GenerateGUID():sub(1, 6)
+			local ok, obj = pcall(Drawing.new, args[1])
+			if not ok or not obj then return end
+			local ref = httpService:GenerateGUID(false):sub(1, 6)
 			local props = {}
 			for _, v in classes.Base do
-				props[v] = obj[v]
+				local s, val = pcall(function() return obj[v] end)
+				if s then props[v] = val end
 			end
-			for _, v in classes[args[1]] do
-				props[v] = obj[v]
+			if classes[args[1]] then
+				for _, v in classes[args[1]] do
+					local s, val = pcall(function() return obj[v] end)
+					if s then props[v] = val end
+				end
 			end
 			drawingrefs[ref] = obj
 			commchannel:Fire(true, 'new', props, ref, args[2])
@@ -127,7 +135,9 @@ commchannel.Event:Connect(function(...)
 				local obj = drawingrefs[i]
 				if obj then
 					for propname, prop in v do
-						obj[propname] = prop
+						pcall(function()
+							obj[propname] = prop
+						end)
 					end
 				end
 			end
@@ -168,22 +178,32 @@ if isactor and not Drawing then
 	end)
 
 	getgenv().Drawing = {
+		Fonts = {
+			UI = 0,
+			System = 1,
+			Plex = 2,
+			Monospace = 3
+		},
 		new = function(objtype)
-			local newid = httpService:GenerateGUID(true):sub(1, 6)
+			local newid = httpService:GenerateGUID(false):sub(1, 6)
 			commchannel:Fire(false, 'new', objtype, newid)
-			repeat task.wait() until queued[newid]
+			local start = os.clock()
+			repeat task.wait() until queued[newid] or (os.clock() - start) > 5
 			local obj = queued[newid]
 			queued[newid] = nil
 			return obj
 		end,
 		kill = function()
-			task.cancel(thread)
+			if thread then
+				pcall(task.cancel, thread)
+			end
 			for _, v in drawingrefs do
 				pcall(function()
 					v:Remove()
 				end)
 			end
 			table.clear(drawingrefs)
+			table.clear(realobjs)
 		end
 	}
 else
