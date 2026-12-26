@@ -7,18 +7,6 @@ local cloneref = cloneref or function(obj)
 end
 local httpService = cloneref(game:GetService('HttpService'))
 local runService = cloneref(game:GetService('RunService'))
-local inputService = cloneref(game:GetService('UserInputService'))
-local guiService = cloneref(game:GetService('GuiService'))
-local isMobile = inputService.TouchEnabled and not inputService.KeyboardEnabled
-local posProps = {
-	Position = true,
-	From = true,
-	To = true,
-	PointA = true,
-	PointB = true,
-	PointC = true,
-	PointD = true
-}
 local isactor = ...
 local id, commchannel
 if isactor then
@@ -143,14 +131,10 @@ commchannel.Event:Connect(function(...)
 			drawingrefs[ref] = obj
 			commchannel:Fire(true, 'new', props, ref, args[2])
 		elseif key == 'update' then
-			local inset = isMobile and guiService:GetGuiInset() or nil
 			for i, v in args[1] do
 				local obj = drawingrefs[i]
 				if obj then
 					for propname, prop in v do
-						if inset and posProps[propname] and typeof(prop) == 'Vector2' then
-							prop = prop - inset
-						end
 						pcall(function()
 							obj[propname] = prop
 						end)
