@@ -50,15 +50,32 @@ local prediction = vape.Libraries.prediction
 local targetinfo = vape.Libraries.targetinfo
 local sessioninfo = vape.Libraries.sessioninfo
 local getfontbounds = vape.Libraries.getfontbounds
+local getvapeasset = vape.Libraries.getvapeasset
 local vm = loadstring(downloadFile('newvape/libraries/vm.lua'), 'vm')()
 
 local jb = {}
 local Spring = {}
+local TracerHook = {Hooks = {}}
 local InfNitro = {Enabled = false}
 local LazerGodmode = {Enabled = false}
 local InvTracker = {Inventories = {}, Connections = {}}
-local oldBulletUpdate
+local oldBulletFire
 local aimTimer, shootTimer, aimVec = os.clock(), os.clock()
+local getInCallback
+local vtool
+
+local function addBlur(parent)
+	local blur = Instance.new('ImageLabel')
+	blur.Name = 'Blur'
+	blur.Size = UDim2.new(1, 89, 1, 52)
+	blur.Position = UDim2.fromOffset(-48, -31)
+	blur.BackgroundTransparency = 1
+	blur.Image = getvapeasset('newvape/assets/new/blur.png')
+	blur.ScaleType = Enum.ScaleType.Slice
+	blur.SliceCenter = Rect.new(52, 31, 261, 502)
+	blur.Parent = parent
+	return blur
+end
 
 local function getTableSize(dict)
 	local size = 0
@@ -111,7 +128,7 @@ local function isIllegal(entity, teamCheck)
 
 	if entity.Player and entity.Player.Team == teams.Prisoner then
 		for tool in InvTracker.Inventories[entity.Player] do
-			if tool ~= 'MansionInvite' and tool ~= 'Donut' then
+			if tool ~= 'Donut' and tool ~= 'Megaphone' then
 				return true
 			end
 		end
@@ -366,7 +383,20 @@ run(function()
 		entity.Seat = isInVehicle and entity.Seat or nil
 		entity.VehicleState = isInVehicle
 		entity.InVehicle = not entity.Character:GetAttribute('HasHandcuffs') and (isInVehicle or entity.InVehicle)
+		entity.Tazed = entity.Character:FindFirstChild('RagdollNeck') and true or false
 		entity.Illegal = isIllegal(entity, true)
+
+		table.insert(entity.Connections, entity.Character.ChildAdded:Connect(function(obj)
+			if obj.Name == 'RagdollNeck' then
+				entity.Tazed = true
+			end
+		end))
+
+		table.insert(entity.Connections, entity.Character.ChildRemoved:Connect(function(obj)
+			if obj.Name == 'RagdollNeck' then
+				entity.Tazed = false
+			end
+		end))
 
 		return {
 			hum:GetPropertyChangedSignal('Health'),
@@ -663,6 +693,7 @@ run(function()
 	end
 
 	jb = {
+		ActionButtonService = require(replicatedStorage.ActionButton.ActionButtonService),
 		AlexChassis = require(replicatedStorage.Module.AlexChassis),
 		Audio = require(replicatedStorage.Std.Audio),
 		Boat = require(replicatedStorage.Game.Boat.Boat),
@@ -674,10 +705,15 @@ run(function()
 		InventoryItemBinder = require(replicatedStorage.Inventory.InventoryItemBinder),
 		InventoryItemSystem = require(replicatedStorage.Inventory.InventoryItemSystem),
 		ItemSystemController = require(replicatedStorage.Game.ItemSystem.ItemSystem),
+		JetSki = require(replicatedStorage.Game.VehicleSystem.JetSki),
 		LightningUtils = require(replicatedStorage.Game.LightningUtils),
-		PlayerUtils = require(replicatedStorage.Game.PlayerUtils),
 		PlasmaController = require(replicatedStorage.Game.Item.PlasmaGun),
+		PlayerUtils = require(replicatedStorage.Game.PlayerUtils),
+		PuzzleFlow = require(replicatedStorage.Game.Robbery.PuzzleFlow),
+		RobberyConsts = require(replicatedStorage.Robbery.RobberyConsts),
 		TeamChooseController = require(replicatedStorage.TeamSelect.TeamChooseUI),
+		Turret = require(replicatedStorage.Turret2.Turret),
+		UI = require(replicatedStorage.Module.UI),
 		VehicleController = require(replicatedStorage.Vehicle.VehicleUtils),
 		VehicleSystem = require(replicatedStorage.Game.VehicleSystem)
 	}
@@ -704,9 +740,10 @@ run(function()
 		replicatedStorage.Game.Item.Donut,
 		replicatedStorage.Game.Item.Gun,
 		replicatedStorage.Game.Falling,
-		lplr.PlayerScripts.LocalScript
+		lplr.PlayerScripts.LocalScript,
+		replicatedStorage.Game.Paraglide
 	}, {
-		Action3 = 'Pickup',
+		AttemptBreakout = 'Breakout',
 		beginArrestHold = 'ArrestBegin',
 		finishArrestHold = 'ArrestEnd',
 		attemptPunch = 'Punch',
@@ -720,9 +757,9 @@ run(function()
 		Gun = 'PopTires',
 		GunShopUI = 'UnequipItem',
 		GunShopUI1 = 'EquipItem',
-		LocalScript4 = 'LookAngle',
 		LocalScript = 'SelfDamage',
 		LocalScript2 = '',
+		LocalScript4 = 'LookAngle',
 		onPressed = 'FlipVehicle',
 		OnJump = 'GetOut',
 		OnJump1 = 'GetOut',
@@ -740,7 +777,8 @@ run(function()
 
 		if InfNitro.Enabled and remote == 'UseNitro' then return end
 		if LazerGodmode.Enabled and remote == 'SelfDamage' then return end
-		if remote ~= 'LookAngle' and remote ~= 'AimPosition' and shared.VapeDeveloper then
+		if remote == 'GetIn' and getInCallback then getInCallback() end
+		if remote ~= 'LookAngle' and shared.VapeDeveloper then
 			local called = getfenv(3)
 			called = called and called.script
 			if called and (not remote) then
@@ -768,6 +806,11 @@ run(function()
 
 	local arrests = sessioninfo:AddItem('Arrested')
 	local moneymade = sessioninfo:AddItem('Money Made', 0, toMoney, true)
+
+	sessioninfo:AddItem('Mansion Invites', 0, function()
+		return lplr:GetAttribute('MansionInvites') or 0
+	end, false)
+
 	local bounty = sessioninfo:AddItem('Bounty List', '', function()
 		local text = ''
 
@@ -890,7 +933,7 @@ run(function()
 	end
 
 	function Spring:Update(DeltaTime)
-		local IterationsThisFrame = DeltaTime / ((1 / 60) / 8)
+		local IterationsThisFrame = 8
 		local ScaledDeltaTime = DeltaTime * self.Speed / IterationsThisFrame
 
 		for i = 1, math.round(IterationsThisFrame) do
@@ -904,6 +947,58 @@ run(function()
 		end
 
 		return self.Position
+	end
+end)
+
+run(function()
+	local function Hook(...)
+		for _, v in TracerHook.Hooks do
+			if v[2](...) then return end
+		end
+
+		return oldBulletFire(...)
+	end
+
+	function TracerHook:Add(key, val, priority)
+		table.insert(self.Hooks, {key, val, priority or 0})
+		table.sort(self.Hooks, function(a, b)
+			return a[3] < b[3]
+		end)
+
+		if not oldBulletFire then
+			oldBulletFire = hookfunction(jb.BulletEmitter.Emit, function(...)
+				return Hook(...)
+			end)
+		end
+	end
+
+	function TracerHook:IsEnabled(key)
+		for _, v in self.Hooks do
+			if v[1] == key then
+				return true
+			end
+		end
+
+		return false
+	end
+
+	function TracerHook:Remove(key)
+		for i, v in self.Hooks do
+			if v[1] == key then
+				table.remove(self.Hooks, i)
+				break
+			end
+		end
+
+		if oldBulletFire and not next(self.Hooks) then
+			if restorefunction then
+				restorefunction(jb.BulletEmitter.Emit)
+			else
+				hookfunction(jb.BulletEmitter.Emit, oldBulletFire)
+			end
+
+			oldBulletFire = nil
+		end
 	end
 end)
 
@@ -964,12 +1059,10 @@ run(function()
 	end
 	
 	local function Hook(...)
-		local item = ...
-	
-		if item.Local then
-			OriginScanner:UpdateIgnore(item.BulletEmitter.IgnoreList)
-			shootTimer = os.clock() + 0.1
-			local entity, targetPart, origin = getTarget(item.Tip.CFrame, (item.Config.BulletSpeed or 1000) * item.BulletEmitter.LifeSpan)
+		local self = ...
+		if self.Local then
+			OriginScanner:UpdateIgnore(self.BulletEmitter.IgnoreList)
+			local entity, targetPart, origin = getTarget(self.Tip.CFrame, (self.Config.BulletSpeed or 1000) * self.BulletEmitter.LifeSpan)
 	
 			if entity then
 				local oldTip
@@ -982,9 +1075,9 @@ run(function()
 						local newOrigin, hit = OriginScanner:Scan(entitylib.character.RootPart.Position, targetPart.Position, ray.Position + ray.Normal * 0.01, targetPart, entity)
 	
 						if newOrigin then
-							oldTip = item.Tip.CFrame
+							oldTip = self.Tip.CFrame
 							origin = CFrame.lookAt(newOrigin, targetPart.Position)
-							item.Tip.CFrame = origin
+							self.Tip.CFrame = origin
 	
 							if hit then
 								local part = Instance.new('Part')
@@ -1011,17 +1104,17 @@ run(function()
 				ProjectileRaycast.FilterDescendantsInstances = {gameCamera, entity.Character, workspace.Vehicles}
 				ProjectileRaycast.CollisionGroup = entity.RootPart.CollisionGroup
 	
-				local trajectory = oldBulletUpdate and aimSpot or prediction.SolveTrajectory(origin.Position, item.Config.BulletSpeed or 1000, math.abs(item.BulletEmitter.GravityVector.Y), targetPart.Position, entity.RootPart.AssemblyLinearVelocity, workspace.Gravity, entity.HipHeight, nil, ProjectileRaycast)
+				local trajectory = TracerHook:IsEnabled('GunModifications') and aimSpot or prediction.SolveTrajectory(origin.Position, self.Config.BulletSpeed or 1000, math.abs(self.BulletEmitter.GravityVector.Y), targetPart.Position, entity.RootPart.AssemblyLinearVelocity, workspace.Gravity, entity.HipHeight, nil, ProjectileRaycast)
 				if trajectory then
 					targetinfo.Targets[entity] = os.clock() + 1
-					item.TipDirection = CFrame.lookAt(origin.Position, trajectory).LookVector
+					self.TipDirection = CFrame.lookAt(origin.Position, trajectory).LookVector
 					aimTimer = os.clock() + 0.3
 					aimVec = aimSpot
 				end
 	
 				if oldTip then
 					local call = table.pack(old(...))
-					item.Tip.CFrame = oldTip
+					self.Tip.CFrame = oldTip
 					return unpack(call, 1, call.n)
 				end
 			end
@@ -1031,15 +1124,14 @@ run(function()
 	end
 	
 	local function HookPlasma(...)
-		local item = ...
-	
-		if item.Local then
+		local self = ...
+		if self.Local then
 			shootTimer = os.clock() + 0.1
-			local entity, targetPart, origin = getTarget(item.Tip.CFrame, item.Config.Range)
+			local entity, targetPart, origin = getTarget(self.Tip.CFrame, self.Config.Range)
 	
 			if entity then
 				targetinfo.Targets[entity] = os.clock() + 1
-				item.TipDirection = CFrame.lookAt(origin.Position, targetPart.Position).LookVector
+				self.TipDirection = CFrame.lookAt(origin.Position, targetPart.Position).LookVector
 				aimTimer = os.clock() + 0.3
 				aimVec = targetPart.Position
 			end
@@ -1255,34 +1347,6 @@ run(function()
 end)
 
 run(function()
-	local AntiNPC
-	
-	AntiNPC = vape.Categories.Blatant:CreateModule({
-		Name = 'AntiNPC',
-		Function = function(callback)
-			if callback then
-				repeat
-					local entities = entitylib.AllPosition({
-						Part = 'RootPart',
-						Range = 100,
-						NPCs = true
-					})
-	
-					for _, entity in entities do
-						if isnetworkowner(entity.RootPart) then
-							entity.RootPart.CFrame = CFrame.new()
-						end
-					end
-	
-					task.wait()
-				until not AntiNPC.Enabled
-			end
-		end,
-		Tooltip = 'Remove all NPC\'s you have network ownership over.'
-	})
-end)
-
-run(function()
 	local AntiPop
 	
 	AntiPop = vape.Categories.Blatant:CreateModule({
@@ -1474,6 +1538,86 @@ run(function()
 end)
 
 run(function()
+	local AutoBreakout
+	local Range
+	
+	local function customAllPosition(entitysettings)
+		local returned = {}
+		if entitylib.isAlive then
+			local localPosition, sortingTable = entitysettings.Origin or entitylib.character.HumanoidRootPart.Position, {}
+			for _, entity in entitylib.List do
+				if not entitysettings.Players and entity.Player then continue end
+				if not entitysettings.NPCs and entity.NPC then continue end
+				if not (entity.Player and entity.Player.Team ~= teams.Police) then continue end
+				local mag = (entity[entitysettings.Part].Position - localPosition).Magnitude
+				if mag > entitysettings.Range then continue end
+				if not entity.Character:GetAttribute('HasHandcuffs') then continue end
+				if entity.Health <= 0 then continue end
+	
+				table.insert(sortingTable, {
+					Entity = entity,
+					Magnitude = entity.Target and -1 or mag
+				})
+			end
+	
+			table.sort(sortingTable, entitysettings.Sort or function(a, b)
+				return a.Magnitude < b.Magnitude
+			end)
+	
+			for _, v in sortingTable do
+				if entitysettings.Wallcheck then
+					if entitylib.Wallcheck(localPosition, v.Entity[entitysettings.Part].Position, entitysettings.Wallbang, v.Entity[entitysettings.Part], v.Entity) then continue end
+				end
+				table.insert(returned, v.Entity)
+				if #returned >= (entitysettings.Limit or math.huge) then break end
+			end
+			table.clear(sortingTable)
+		end
+		table.clear(entitysettings)
+		return returned
+	end
+	
+	AutoBreakout = vape.Categories.Blatant:CreateModule({
+		Name = 'AutoBreakout',
+		Function = function(callback)
+			if callback then
+				repeat
+					local entities = {}
+					if entitylib.isAlive and lplr.Team ~= teams.Police then
+						local serverPos = entitylib.character.Humanoid:FindFirstChild('HumanoidUnloadServerPosition')
+	
+						entities = customAllPosition({
+							Players = true,
+							Part = 'RootPart',
+							Range = Range.Value,
+							Origin = serverPos and serverPos.Value or nil
+						})
+	
+						for _, entity in entities do
+							notif('AutoBreakout', 'Breakout '..entity.Player.Name, 5)
+							jb:FireServer('Breakout', entity.Player.Name)
+							break
+						end
+					end
+	
+					task.wait(#entities > 0 and 20 or 0.1)
+				until not AutoBreakout.Enabled
+			end
+		end,
+		Tooltip = 'Automatically breakout nearby arrested entities.'
+	})
+	Range = AutoBreakout:CreateSlider({
+		Name = 'Range',
+		Min = 1,
+		Max = 16,
+		Default = 16,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+end)
+
+run(function()
 	local AutoDoor
 	
 	AutoDoor = vape.Categories.Blatant:CreateModule({
@@ -1587,13 +1731,6 @@ run(function()
 	local Range
 	local cooldown = 0
 	
-	local function equipTool(tool)
-		local obj = jb.InventoryItemBinder:Get(tool)
-		if obj then
-			obj:AttemptSelect()
-		end
-	end
-	
 	AutoPickpocket = vape.Categories.Blatant:CreateModule({
 		Name = 'AutoPickpocket',
 		Function = function(callback)
@@ -1644,6 +1781,144 @@ run(function()
 		Suffix = function(val)
 			return val == 1 and 'stud' or 'studs'
 		end
+	})
+end)
+
+run(function()
+	local AutoPickup
+	local Cash, CashRange
+	local Item, ItemRange
+	local NetworkOwner
+	local pickups = {}
+	
+	local function addPickup(pickup)
+		local isCash = pickup:HasTag('CashDrop')
+		if isCash and not pickup.PrimaryPart then
+			pickup:GetPropertyChangedSignal('PrimaryPart'):Wait()
+	
+			if not AutoPickup.Enabled then
+				return
+			end
+		end
+	
+		table.insert(pickups, {
+			isCash and pickup.PrimaryPart or pickup,
+			isCash
+		})
+	end
+	
+	local function removePickup(obj)
+		for index, entry in pickups do
+			if entry[1] == obj then
+				table.remove(pickups, index)
+				break
+			end
+		end
+	end
+	
+	AutoPickup = vape.Categories.Blatant:CreateModule({
+		Name = 'AutoPickup',
+		Function = function(callback)
+			if callback then
+				if Item.Enabled then
+					AutoPickup:Clean(collectionService:GetInstanceAddedSignal('ItemDrop'):Connect(addPickup))
+					AutoPickup:Clean(collectionService:GetInstanceRemovedSignal('ItemDrop'):Connect(removePickup))
+	
+					for _, obj in collectionService:GetTagged('ItemDrop') do
+						task.spawn(addPickup, obj)
+					end
+				end
+	
+				if Cash.Enabled then
+					AutoPickup:Clean(collectionService:GetInstanceAddedSignal('CashDrop'):Connect(addPickup))
+					AutoPickup:Clean(collectionService:GetInstanceRemovedSignal('CashDrop'):Connect(removePickup))
+	
+					for _, obj in collectionService:GetTagged('CashDrop') do
+						task.spawn(addPickup, obj)
+					end
+				end
+	
+				repeat
+					if entitylib.isAlive then
+						local localPos = entitylib.character.RootPart.Position
+	
+						for _, entry in pickups do
+							if NetworkOwner.Enabled and isnetworkowner(entry[1]) then
+								entry[1].CFrame = CFrame.new(localPos)
+							end
+	
+							if (entry[1].Position - localPos).Magnitude <= (entry[2] and CashRange or ItemRange).Value then
+								if not entry[2] and InvTracker.Inventories[lplr][entry[1].Parent.Name] then
+									continue
+								end
+	
+								for _, circle in jb.UI.CircleAction.Specs do
+									if circle.Part == entry[1] then
+										task.spawn(circle.Callback, circle, true)
+										break
+									end
+								end
+							end
+						end
+					end
+	
+					task.wait(0.1)
+				until not AutoPickup.Enabled
+			else
+				table.clear(pickups)
+			end
+		end,
+		Tooltip = 'Automatically pick up items and money off of the ground.'
+	})
+	ItemRange = AutoPickup:CreateSlider({
+		Name = 'Item Range',
+		Min = 1,
+		Max = 16,
+		Default = 16,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end,
+		Darker = true,
+		Visible = false
+	})
+	CashRange = AutoPickup:CreateSlider({
+		Name = 'Cash Range',
+		Min = 1,
+		Max = 30,
+		Default = 30,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end,
+		Darker = true,
+		Visible = false
+	})
+	Item = AutoPickup:CreateToggle({
+		Name = 'Item',
+		Function = function(callback)
+			ItemRange.Object.Visible = callback
+	
+			if AutoPickup.Enabled then
+				AutoPickup:Toggle()
+				AutoPickup:Toggle()
+			end
+		end,
+		Default = true
+	})
+	Cash = AutoPickup:CreateToggle({
+		Name = 'Cash',
+		Function = function(callback)
+			CashRange.Object.Visible = callback
+	
+			if AutoPickup.Enabled then
+				AutoPickup:Toggle()
+				AutoPickup:Toggle()
+			end
+		end,
+		Default = true
+	})
+	NetworkOwner = AutoPickup:CreateToggle({
+		Name = 'Network Owner',
+		Tooltip = 'Teleport items to you if you have network ownership.'
 	})
 end)
 
@@ -1755,7 +2030,7 @@ run(function()
 						jb:FireServer('Punch')
 					end
 	
-					task.wait(0.3)
+					task.wait(0.1)
 				until not AutoPunch.Enabled
 			end
 		end,
@@ -1767,7 +2042,6 @@ run(function()
 	local AutoTaze
 	local Range
 	local HandCheck
-	local VehicleCheck
 	local CooldownBar
 	local cdholder, cdframe, cdlabel
 	
@@ -1816,14 +2090,16 @@ run(function()
 							local entities = entitylib.AllPosition({
 								Players = true,
 								Part = 'RootPart',
-								Range = Range.Value,
+								Range = Range.ValueMax,
 								Wallcheck = true,
 								Arrest = true
 							})
 	
 							if (taser:GetAttribute('NextUse') or 0) < os.clock() then
+								local localPos = entitylib.character.RootPart.Position
+	
 								for _, entity in entities do
-									if isIllegal(entity) and (entity.VehicleTimer or 0) < os.clock() and not ((VehicleCheck.Enabled and entity.Character:GetAttribute('InVehicle')) or entity.Head.CanCollide) then
+									if isIllegal(entity) and (not (entity.VehicleState or entity.Tazed)) and (entity.VehicleTimer or 0) < os.clock() and (entity.RootPart.Position - localPos).Magnitude > Range.ValueMin then
 										local lastEquipped
 										if not isTaser then
 											lastEquipped = jb.ItemSystemController:GetLocalEquipped()
@@ -1877,22 +2153,18 @@ run(function()
 		end,
 		Tooltip = 'Immobilizes entities around you'
 	})
-	Range = AutoTaze:CreateSlider({
-		Name = 'Range',
+	Range = AutoTaze:CreateRangeSlider({
+		Name = 'Taze Range',
 		Min = 0,
 		Max = 75,
-		Default = 75,
+		DefaultMin = 20,
+		DefaultMax = 75,
 		Suffix = function(val)
 			return val == 1 and 'stud' or 'studs'
 		end
 	})
 	HandCheck = AutoTaze:CreateToggle({
 		Name = 'Hand Check'
-	})
-	VehicleCheck = AutoTaze:CreateToggle({
-		Name = 'Vehicle Check',
-		Tooltip = 'Avoid tazing players in vehicles (RECOMMENDED)',
-		Default = true
 	})
 	CooldownBar = AutoTaze:CreateToggle({
 		Name = 'Cooldown Bar',
@@ -1934,6 +2206,181 @@ run(function()
 	})
 end)
 
+run(function()
+	local BarricadePhase
+	
+	BarricadePhase = vape.Categories.Blatant:CreateModule({
+		Name = 'BarricadePhase',
+		Function = function(callback)
+			if callback then
+				BarricadePhase:Clean(workspace.ChildAdded:Connect(function(obj)
+					if obj.Name == 'Barricades' then
+						for _, part in obj:QueryDescendants('BasePart') do
+							part.CanCollide = false
+						end
+					end
+				end))
+			end
+	
+			local barricades = workspace:FindFirstChild('Barricades')
+			if barricades then
+				for _, part in barricades:QueryDescendants('BasePart') do
+					part.CanCollide = not callback
+				end
+			end
+		end,
+		Tooltip = 'Phase through getaway barriers during the dealership robbery.'
+	})
+end)
+
+run(function()
+	local Disabler
+	local Speed
+	local FlyDis
+	local state = false
+	
+	local function AddGlider(glider)
+		if not glider then return end
+	
+		for _, part in glider:QueryDescendants('BasePart') do
+			part.Transparency = 1
+		end
+	
+		for _, light in glider:QueryDescendants('PointLight') do
+			light.Enabled = false
+		end
+	
+		Disabler:Clean(glider.DescendantAdded:Connect(function(obj)
+			if obj:IsA('BasePart') then
+				obj.Transparency = 1
+			elseif obj:IsA('PointLight') then
+				obj.Enabled = false
+			end
+		end))
+	end
+	
+	local function LocalAdded(char)
+		Disabler:Clean(char.Character.ChildAdded:Connect(function(obj)
+			if obj.Name == 'Glider' then
+				AddGlider(obj)
+			end
+		end))
+	
+		Disabler:Clean(char.Humanoid.Animator.AnimationPlayed:Connect(function(track)
+			if track.Animation.AnimationId == 'rbxassetid://1678614837' then
+				track:Stop()
+			end
+		end))
+	
+		for _, track in char.Humanoid.Animator:GetPlayingAnimationTracks() do
+			if track.Animation.AnimationId == 'rbxassetid://1678614837' then
+				track:Stop()
+			end
+		end
+	
+		AddGlider(char.Character:FindFirstChild('Glider'))
+	end
+	
+	Disabler = vape.Categories.Blatant:CreateModule({
+		Name = 'Disabler',
+		Function = function(callback)
+			if callback then
+				if Speed.Enabled then
+					local disabled = false
+					getInCallback = function()
+						jb:FireServer('GliderStop')
+					end
+	
+					Disabler:Clean(lplr:GetAttributeChangedSignal('DealershipGetawayCutscene'):Connect(function()
+						disabled = lplr:GetAttribute('DealershipGetawayCutscene')
+						if disabled then
+							getInCallback()
+						end
+					end))
+	
+					Disabler:Clean(entitylib.Events.LocalAdded:Connect(LocalAdded))
+					Disabler:Clean(task.spawn(function()
+						repeat
+							if entitylib.isAlive and not (entitylib.character.Sit or lplr.Character:FindFirstChild('Glider') or disabled) then
+								jb:FireServer('Glider')
+							end
+	
+							task.wait(0.1)
+						until false
+					end))
+	
+					if entitylib.isAlive then
+						task.spawn(LocalAdded, entitylib.character)
+					end
+				end
+	
+				if FlyDis.Enabled then
+					local cd = os.clock()
+					local extraCd = os.clock()
+	
+					repeat
+						if entitylib.isAlive then
+							local newState = cd > os.clock() or vape.Modules.Fly.Enabled
+	
+							if not isnetworkowner(entitylib.character.RootPart) and extraCd < os.clock() then
+								if newState then
+									jb:FireServer('Heartbeat')
+									jb:FireServer('StartRagdolling')
+									extraCd = os.clock() + 0.1
+								end
+							end
+	
+							if state ~= newState then
+								if newState then
+									jb:FireServer('StartRagdolling')
+									cd = os.clock() + 0.1
+								else
+									jb:FireServer('Heartbeat')
+								end
+	
+								state = newState
+							end
+						end
+	
+						task.wait()
+					until not (Disabler.Enabled and FlyDis.Enabled)
+				end
+			else
+				if state then
+					jb:FireServer('Heartbeat')
+					state = false
+				end
+	
+				if getInCallback then
+					jb:FireServer('GliderStop')
+					getInCallback = nil
+				end
+			end
+		end,
+		Tooltip = 'Uses certain methods to weaken anticheat checks.'
+	})
+	Speed = Disabler:CreateToggle({
+		Name = 'Speed',
+		Default = true,
+		Function = function()
+			if Disabler.Enabled then
+				Disabler:Toggle()
+				Disabler:Toggle()
+			end
+		end
+	})
+	FlyDis = Disabler:CreateToggle({
+		Name = 'Fly',
+		Default = true,
+		Function = function()
+			if Disabler.Enabled then
+				Disabler:Toggle()
+				Disabler:Toggle()
+			end
+		end
+	})
+end)
+
 local Fly
 local LongJump
 run(function()
@@ -1971,7 +2418,7 @@ run(function()
 						local root = entitylib.character.RootPart
 						if hum.Sit then
 							local packet = jb.VehicleController.GetLocalVehiclePacket()
-							local wheel = packet and (not packet.Passenger) and packet.EngineThrusters[1]
+							local wheel = packet and (not packet.Passenger) and packet.EngineThrusters and packet.EngineThrusters[1]
 
 							if wheel then
 								local suspension = (packet.Model:GetAttribute('GarageSuspensionHeight') or 0) + packet.Height
@@ -2109,10 +2556,86 @@ run(function()
 	local EquipTime
 	local VehicleWallbang
 	local Headshot
+	local FireRate
+	local DoubleTap
+	local Drop
+	local AutoSwitch
 	local Hitscan
-	local oldhit
-	local oldequip
+	local oldhit, oldequip, olddecrement, oldreload
 	local olddata = {}
+	local lastShot = os.clock()
+	local shootAndReload
+	
+	local function FireRateHook(...)
+		local res = table.pack(olddecrement(...))
+		local self = ...
+	
+		if self.Local then
+			if FireRate.Enabled and not self.IsReloading and self.Config.IgnoreVerifyFireFreq and (1 / self.Config.FireFreq) > 0.25 then
+				local function doBypass()
+					local obj = jb.InventoryItemBinder:Get(self.inventoryItemValue)
+	
+					if obj and not self.Destroyed then
+						local fireState = self.Config.FireAuto and self.IsShooting
+	
+						obj:AttemptSelect()
+						obj:AttemptSelect()
+	
+						if fireState then
+							local equipped = jb.ItemSystemController:GetLocalEquipped()
+							if equipped and equipped.BulletEmitter then
+								equipped.IsShooting = true
+							end
+						end
+					end
+				end
+	
+				if DoubleTap.Enabled then
+					if (os.clock() - lastShot) >= 0.5 then
+						task.defer(doBypass)
+						lastShot = os.clock()
+					end
+				else
+					task.delay(0.25, doBypass)
+				end
+			elseif AutoSwitch.Enabled and self.IsReloading then
+				task.defer(function()
+					for _, item in InvTracker.Inventories[lplr] do
+						if item:GetAttribute('AmmoCurrent') and (item:GetAttribute('AmmoCurrentLocal') or 1) > 0 then
+							local found = jb.InventoryItemBinder:Get(item)
+							if found then
+								found:AttemptSelect()
+								break
+							end
+						end
+					end
+				end)
+			end
+		end
+	
+		return unpack(res, 1, res.n)
+	end
+	
+	local function ReloadHook(...)
+		local self = ...
+		if self.Local then
+			local obj = jb.InventoryItemBinder:Get(self.inventoryItemValue)
+			if obj then
+				shootAndReload = self.IsShooting and self.Config.FireAuto
+				if (self.inventoryItemValue:GetAttribute('AmmoCurrentLocal') or 1) <= 0 then
+					task.defer(function()
+						obj:AttemptDrop()
+					end)
+				else
+					obj:AttemptDrop()
+				end
+			end
+	
+			return
+		end
+	
+		return oldreload(...)
+	end
 	
 	local function ModifyGun(gun)
 		if gun and gun.LastReplicateMousePosition then
@@ -2120,11 +2643,20 @@ run(function()
 				olddata[gun.Config] = table.clone(gun.Config)
 			end
 	
+			if shootAndReload then
+				gun.IsShooting = gun.IsShooting or inputService:IsMouseButtonPressed(0) or inputService:IsKeyDown(Enum.KeyCode.ButtonR2)
+				shootAndReload = false
+			end
+	
 			gun.Config.CamShakeMagnitude = Recoil.Enabled and 0 or olddata[gun.Config].CamShakeMagnitude
 			gun.Config.FireAuto = Automatic.Enabled or olddata[gun.Config].FireAuto
 	
 			if gun.Config.BulletSpread then
 				gun.Config.BulletSpread = Spread.Enabled and 0 or olddata[gun.Config].BulletSpread
+			end
+	
+			if gun.__ClassName == 'PlasmaPistol' and FireRate.Enabled then
+				gun.Config.FireFreq = olddata[gun.Config].FireFreq * 5
 			end
 	
 			local vehicleIndex = table.find(gun.BulletEmitter.IgnoreList, workspace.Vehicles)
@@ -2154,23 +2686,40 @@ run(function()
 		Function = function(callback)
 			if callback then
 				if Hitscan.Enabled then
-					oldBulletUpdate = hookfunction(jb.BulletEmitter.Update, function(...)
+					TracerHook:Add('GunModifications', function(...)
 						local self = ...
 						if self.Local then
+							local res = table.pack(oldBulletFire(...))
 							self.LastUpdate = tick() - self.LifeSpan
+							self:Update()
+							return true
+						end
+					end, 3)
+				end
+	
+				if Headshot.Enabled then
+					oldhit = hookfunction(jb.GunController.BulletEmitterOnLocalHitPlayer, function(...)
+						local hum = select(2, ...)
+						local shotData = select(15, ...)
+						if playersService:GetPlayerFromCharacter(hum.Parent) == nil then
+							shotData.isHeadshot = true
 						end
 	
-						return oldBulletUpdate(...)
+						return oldhit(...)
 					end)
 				end
 	
-				--[[if Headshot.Enabled then
-					oldhit = hookfunction(jb.GunController.BulletEmitterOnLocalHitPlayer, function(...)
-						local shotData = select(15, ...)
-						shotData.isHeadshot = true
-						return oldhit(...)
+				if FireRate.Enabled or AutoSwitch.Enabled then
+					olddecrement = hookfunction(jb.GunController.DecrementAmmo, function(...)
+						return FireRateHook(...)
 					end)
-				end]]
+				end
+	
+				if Drop.Enabled then
+					oldreload = hookfunction(jb.GunController._reloadBroadcast, function(...)
+						return ReloadHook(...)
+					end)
+				end
 	
 				if EquipTime.Enabled then
 					oldequip = hookfunction(jb.GunUtils.getShouldAddEquipTime, function()
@@ -2187,10 +2736,7 @@ run(function()
 					task.spawn(ModifyGun, equipped)
 				end
 			else
-				if oldBulletUpdate then
-					restorefunction(jb.BulletEmitter.Update)
-					oldBulletUpdate = nil
-				end
+				TracerHook:Remove('GunModifications')
 	
 				if oldhit then
 					restorefunction(jb.GunController.BulletEmitterOnLocalHitPlayer)
@@ -2202,12 +2748,23 @@ run(function()
 					oldequip = nil
 				end
 	
+				if olddecrement then
+					restorefunction(jb.GunController.DecrementAmmo)
+					olddecrement = nil
+				end
+	
+				if oldreload then
+					restorefunction(jb.GunController._reloadBroadcast)
+					oldreload = nil
+				end
+	
 				for config, data in olddata do
 					for i, v in data do
 						config[i] = v
 					end
 				end
 	
+				shootAndReload = false
 				table.clear(olddata)
 			end
 		end,
@@ -2239,7 +2796,7 @@ run(function()
 		Function = ApplyMods,
 		Tooltip = 'Allow you to shoot through vehicles.'
 	})
-	--[[Headshot = GunModifications:CreateToggle({
+	Headshot = GunModifications:CreateToggle({
 		Name = 'Always Headshot',
 		Function = function()
 			if GunModifications.Enabled then
@@ -2247,8 +2804,45 @@ run(function()
 				GunModifications:Toggle()
 			end
 		end,
-		Tooltip = 'Force headshot damage when hitting any body part'
-	})]]
+		Tooltip = 'Force headshot damage when hitting any body part with NPC\'s'
+	})
+	FireRate = GunModifications:CreateToggle({
+		Name = 'Fire Rate',
+		Function = function(callback)
+			DoubleTap.Object.Visible = callback
+			if GunModifications.Enabled then
+				GunModifications:Toggle()
+				GunModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Decrease fire cooldown on shotgun & plasma pistol.'
+	})
+	DoubleTap = GunModifications:CreateToggle({
+		Name = 'Double Tap',
+		Tooltip = 'Change Fire Rate into a two shot burst fire.',
+		Visible = false,
+		Darker = true
+	})
+	Drop = GunModifications:CreateToggle({
+		Name = 'Drop Reload',
+		Function = function(callback)
+			if GunModifications.Enabled then
+				GunModifications:Toggle()
+				GunModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Automatically drop the weapon after running out of bullets, use AutoPickup with this.'
+	})
+	AutoSwitch = GunModifications:CreateToggle({
+		Name = 'Auto Switch',
+		Function = function(callback)
+			if GunModifications.Enabled then
+				GunModifications:Toggle()
+				GunModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Automatically switch to another weapon after running out of bullets.'
+	})
 	Hitscan = GunModifications:CreateToggle({
 		Name = 'Hitscan Bullets',
 		Function = function()
@@ -2266,8 +2860,11 @@ run(function()
 	local overlapCheck = OverlapParams.new()
 	local whitelist = {
 		BarbedWire = true,
+		BarbedWireClient = true,
 		Part = true,
-		Lavatouch = true
+		Lavatouch = true,
+		Light = true,
+		Touch = true
 	}
 	
 	LazerGodmode = vape.Categories.Blatant:CreateModule({
@@ -2281,6 +2878,10 @@ run(function()
 						local parts = workspace:GetPartBoundsInRadius(entitylib.character.RootPart.Position, 10, overlapCheck)
 						for _, part in parts do
 							if whitelist[part.Name] then
+								if part.Name == 'Touch' and part.Parent.Name == 'ExitDoor' then
+									continue
+								end
+	
 								modified[part] = true
 								part.CanTouch = false
 							end
@@ -2301,6 +2902,8 @@ run(function()
 	
 				table.clear(modified)
 			end
+	
+			debug.setconstant(jb.Turret.Update, 33, callback and '_Target' or 'Target')
 		end,
 		Tooltip = 'Allow you to ignore specific damage sources'
 	})
@@ -2390,14 +2993,17 @@ run(function()
 		Name = 'NoSlowdown',
 		Function = function(callback)
 			debug.setconstant(jb.WalkSpeedFun, 5, callback and Toggles.Damage.Enabled and 'MaxHealth' or 'Health')
-			debug.setconstant(jb.WalkSpeedFun, 13, callback and Toggles.SWAT.Enabled and '_ShieldSWAT' or 'ShieldSWAT')
-			debug.setconstant(jb.WalkSpeedFun, 16, callback and Toggles.Crawling.Enabled and 1 or 0.4)
-			debug.setconstant(jb.WalkSpeedFun, 33, callback and Toggles.Spotlight.Enabled and '_IsInTrackingSpotlight' or 'IsInTrackingSpotlight')
+			debug.setconstant(jb.WalkSpeedFun, 16, callback and Toggles.Cuffed.Enabled and '_Cuffed' or 'Cuffed')
+			debug.setconstant(jb.WalkSpeedFun, 17, callback and Toggles.SWAT.Enabled and '_ShieldSWAT' or 'ShieldSWAT')
+			debug.setconstant(jb.WalkSpeedFun, 20, callback and Toggles.Crawling.Enabled and 1 or 0.4)
+			debug.setconstant(jb.WalkSpeedFun, 35, callback and Toggles.Spotlight.Enabled and '_IsLocalInSpotlight' or 'IsLocalInSpotlight')
+			debug.setconstant(jb.WalkSpeedFun, 36, callback and Toggles.FloorCircle.Enabled and '_IsInFloorCircle' or 'IsInFloorCircle')
+			debug.setconstant(jb.WalkSpeedFun, 37, callback and Toggles.Spotlight.Enabled and '_IsInTrackingSpotlight' or 'IsInTrackingSpotlight')
 		end,
 		Tooltip = 'Prevents slowing down from various sources.'
 	})
 	
-	for _, toggle in {'Damage', 'Crawling', 'SWAT', 'Spotlight'} do
+	for _, toggle in {'Damage', 'Crawling', 'Cuffed', 'SWAT', 'FloorCircle', 'Spotlight'} do
 		Toggles[toggle] = NoSlowdown:CreateToggle({
 			Name = toggle,
 			Function = function(callback)
@@ -2408,6 +3014,91 @@ run(function()
 			end
 		})
 	end
+end)
+
+run(function()
+	local NPCGodmode
+	local old
+	
+	NPCGodmode = vape.Categories.Blatant:CreateModule({
+		Name = 'NPCGodmode',
+		Function = function(callback)
+			if callback then
+				old = hookfunction(jb.GunController.Shoot, function(...)
+					local self = ...
+					if self.SimulateLocal then
+						return true
+					end
+	
+					return old(...)
+				end)
+			else
+				if old then
+					restorefunction(jb.GunController.Shoot)
+					old = nil
+				end
+			end
+		end,
+		Tooltip = 'Prevent NPC bullets from hitting you.'
+	})
+end)
+
+run(function()
+	local PunchModifications
+	local AutoPunch
+	local NoCooldown
+	local old
+	
+	PunchModifications = vape.Categories.Blatant:CreateModule({
+		Name = 'PunchModifications',
+		Function = function(callback)
+			if callback then
+				local punch
+				for _, obj in jb.ActionButtonService.active do
+					if obj.name == 'punch' then
+						punch = obj
+						break
+					end
+				end
+	
+				if punch then
+					if NoCooldown.Enabled then
+						old = debug.getupvalue(punch.onPressed, 1).attemptPunch
+						debug.setconstant(old, 3, 0.1)
+					end
+	
+					repeat
+						if AutoPunch.Enabled and punch._pressed then
+							task.spawn(punch.onPressed)
+						end
+	
+						task.wait(0.05)
+					until not PunchModifications.Enabled
+				end
+			else
+				if old then
+					debug.setconstant(old, 3, 0.5)
+					old = nil
+				end
+			end
+		end,
+		Tooltip = 'Modify certain behavior related to punching.'
+	})
+	AutoPunch = PunchModifications:CreateToggle({
+		Name = 'Automatic',
+		Tooltip = 'Automatically punch while the punch action is pressed.',
+		Default = true
+	})
+	NoCooldown = PunchModifications:CreateToggle({
+		Name = 'No Cooldown',
+		Function = function()
+			if PunchModifications.Enabled then
+				PunchModifications:Toggle()
+				PunchModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Lower the punch cooldown to 0.1s (less = server ratelimit)'
+	})
 end)
 
 run(function()
@@ -2484,6 +3175,22 @@ run(function()
 		{
 			Vector3.new(1748.897, 23.896, -4006.368),
 			Vector3.new(1751.896, 23.896, -4006.417)
+		},
+		{
+			Vector3.new(-1043.613, 17.799, -1512.907),
+			Vector3.new(-1043.510, 17.799, -1517.906)
+		},
+		{
+			Vector3.new(-1028.592, 18.849, -1485.016),
+			Vector3.new(-1023.094, 18.849, -1484.873)
+		},
+		{
+			Vector3.new(-1084.698, 18.849, -1447.521),
+			Vector3.new(-1084.713, 18.849, -1442.021)
+		},
+		{
+			Vector3.new(-1315.724, 164.699, -4142.830),
+			Vector3.new(-1317.063, 164.699, -4139.061)
 		}
 	}
 	
@@ -2599,11 +3306,12 @@ end)
 run(function()
 	local VehicleModifications
 	local InstantDirection
+	local BoatAnywhere
 	local ModifySpeed
 	local Value
+	local BoatValue
 	local Boat
-	local old
-	local oldboat
+	local old, oldboat, oldboatc
 	
 	VehicleModifications = vape.Categories.Blatant:CreateModule({
 		Name = 'VehicleModifications',
@@ -2633,6 +3341,12 @@ run(function()
 					end))
 				end
 	
+				if BoatAnywhere.Enabled then
+					debug.setconstant(jb.Boat.UpdatePhysics, 10, 'Name')
+					debug.setconstant(debug.getupvalue(debug.getupvalue(jb.JetSki.MountPlayer, 3), 7), 16, 'Name')
+					oldboatc = true
+				end
+	
 				if ModifySpeed.Enabled then
 					old = hookfunction(jb.AlexChassis.Update, function(...)
 						local self = ...
@@ -2643,7 +3357,7 @@ run(function()
 					if Boat.Enabled then
 						oldboat = hookfunction(jb.Boat.UpdatePhysics, function(...)
 							local self = ...
-							self.SpringAccelp *= math.max(Value.Value / 10, 1)
+							self.SpringAccelp *= math.max(BoatValue.Value / 10, 1)
 							return oldboat(...)
 						end)
 					end
@@ -2657,6 +3371,12 @@ run(function()
 				if oldboat then
 					restorefunction(jb.Boat.UpdatePhysics)
 					oldboat = nil
+				end
+	
+				if oldboatc then
+					debug.setconstant(jb.Boat.UpdatePhysics, 10, 'TouchingSurface')
+					debug.setconstant(debug.getupvalue(debug.getupvalue(jb.JetSki.MountPlayer, 3), 7), 16, 'TouchingSurface')
+					oldboatc = nil
 				end
 			end
 		end,
@@ -2672,6 +3392,16 @@ run(function()
 		end,
 		Tooltip = 'Allow you to instantly turn towards the camera with vehicles.'
 	})
+	BoatAnywhere = VehicleModifications:CreateToggle({
+		Name = 'Onground Boat',
+		Function = function(callback)
+			if VehicleModifications.Enabled then
+				VehicleModifications:Toggle()
+				VehicleModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Allow you to drive the boat / jetski on anything.'
+	})
 	ModifySpeed = VehicleModifications:CreateToggle({
 		Name = 'Modify Speed',
 		Function = function(callback)
@@ -2682,31 +3412,44 @@ run(function()
 	
 			Value.Object.Visible = callback
 			Boat.Object.Visible = callback
+			BoatValue.Object.Visible = callback and Boat.Enabled
 		end,
 		Tooltip = 'Adjust the local engine level of the vehicle.'
 	})
 	Value = VehicleModifications:CreateSlider({
 		Name = 'Speed',
 		Min = 0,
-		Max = 30,
-		Default = 30,
+		Max = 20,
+		Default = 20,
 		Visible = false,
 		Darker = true
 	})
 	Boat = VehicleModifications:CreateToggle({
 		Name = 'Modify Boats',
 		Default = true,
-		Function = function()
+		Function = function(callback)
 			if VehicleModifications.Enabled then
 				VehicleModifications:Toggle()
 				VehicleModifications:Toggle()
+			end
+	
+			if BoatValue then
+				BoatValue.Object.Visible = callback and ModifySpeed.Enabled
 			end
 		end,
 		Tooltip = 'Allow you to adjust the speed of boats',
 		Visible = false,
 		Darker = true
 	})
-	
+	BoatValue = VehicleModifications:CreateSlider({
+		Name = 'Boat Speed',
+		Min = 0,
+		Max = 18,
+		Default = 18,
+		Visible = false,
+		Darker = true,
+		Visible = false
+	})
 end)
 
 run(function()
@@ -2826,6 +3569,736 @@ run(function()
 end)
 
 run(function()
+	local RobberyStatus
+	local FontOption
+	local TextSize
+	local BorderColor
+	local infoholder
+	local infolabel
+	local infostroke
+	local STATUS = {
+		'<font color="#55ff55">Open</font>',
+		'<font color="#ffff55">Robbing</font>',
+		'<font color="#ff5555">Closed</font>'
+	}
+	
+	local function removeTags(str)
+		str = str:gsub('<br%s*/>', '\n')
+		return (str:gsub('<[^<>]->', ''))
+	end
+	
+	local function updateLabel()
+		local robberies = {{}, {}, {}}
+		local stuff = {}
+		for index, name in jb.RobberyConsts.PRETTY_NAME do
+			local state = replicatedStorage.RobberyState:FindFirstChild(index)
+			if state and state.Value ~= 3 and robberies[state.Value] then
+				table.insert(robberies[state.Value], name..': '..(STATUS[state.Value] or 'Unknown'))
+			end
+		end
+	
+		for _, robbery in robberies do
+			table.sort(robbery, function(a, b)
+				return a < b
+			end)
+		end
+	
+		for i = #robberies, 1, -1 do
+			table.move(robberies[i], 1, #robberies[i], #stuff + 1, stuff)
+		end
+	
+		infolabel.Text = table.concat(stuff, '\n')
+		infolabel.FontFace = FontOption.Value
+		infolabel.TextSize = TextSize.Value
+		local size = getfontbounds(removeTags(infolabel.Text), infolabel.TextSize, infolabel.FontFace)
+		infoholder.Size = UDim2.fromOffset(size.X + 16, size.Y + 16)
+	end
+	
+	RobberyStatus = vape:CreateOverlay({
+		Name = 'Robbery Status',
+		Icon = getvapeasset('newvape/assets/new/textgui.png'),
+		Size = UDim2.fromOffset(16, 12),
+		Position = UDim2.fromOffset(12, 14),
+		Function = function(callback)
+			if callback then
+				for _, entry in replicatedStorage.RobberyState:GetChildren() do
+					RobberyStatus:Clean(entry:GetPropertyChangedSignal('Value'):Connect(updateLabel))
+				end
+	
+				updateLabel()
+			end
+		end
+	})
+	FontOption = RobberyStatus:CreateFont({
+		Name = 'Font',
+		Blacklist = 'Arial'
+	})
+	RobberyStatus:CreateColorSlider({
+		Name = 'Background Color',
+		DefaultValue = 0,
+		DefaultOpacity = 0.5,
+		Function = function(hue, sat, val, opacity)
+			infoholder.BackgroundColor3 = Color3.fromHSV(hue, sat, val)
+			infoholder.BackgroundTransparency = 1 - opacity
+		end
+	})
+	BorderColor = RobberyStatus:CreateColorSlider({
+		Name = 'Border Color',
+		Function = function(hue, sat, val, opacity)
+			infostroke.Color = Color3.fromHSV(hue, sat, val)
+			infostroke.Transparency = 1 - opacity
+		end,
+		Darker = true,
+		Visible = false
+	})
+	TextSize = RobberyStatus:CreateSlider({
+		Name = 'Text Size',
+		Min = 1,
+		Max = 30,
+		Default = 16
+	})
+	RobberyStatus:CreateToggle({
+		Name = 'Border',
+		Function = function(callback)
+			infostroke.Enabled = callback
+			BorderColor.Object.Visible = callback
+		end
+	})
+	infoholder = Instance.new('Frame')
+	infoholder.BackgroundColor3 = Color3.new()
+	infoholder.BackgroundTransparency = 0.5
+	infoholder.Parent = RobberyStatus.Children
+	vape:Clean(RobberyStatus.Children:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
+		if vape.ThreadFix then
+			setthreadidentity(8)
+		end
+		local newside = RobberyStatus.Children.AbsolutePosition.X > (vape.gui.AbsoluteSize.X / 2)
+		infoholder.Position = UDim2.fromScale(newside and 1 or 0, 0)
+		infoholder.AnchorPoint = Vector2.new(newside and 1 or 0, 0)
+	end))
+	local infocorner = Instance.new('UICorner')
+	infocorner.CornerRadius = UDim.new(0, 5)
+	infocorner.Parent = infoholder
+	infolabel = Instance.new('TextLabel')
+	infolabel.BackgroundTransparency = 1
+	infolabel.Font = Enum.Font.Arial
+	infolabel.Position = UDim2.fromOffset(8, 8)
+	infolabel.RichText = true
+	infolabel.Size = UDim2.new(1, -16, 1, -16)
+	infolabel.TextXAlignment = Enum.TextXAlignment.Left
+	infolabel.TextYAlignment = Enum.TextYAlignment.Top
+	infolabel.TextSize = 16
+	infolabel.TextColor3 = Color3.new(1, 1, 1)
+	infolabel.TextStrokeColor3 = Color3.new()
+	infolabel.TextStrokeTransparency = 0.8
+	infolabel.Parent = infoholder
+	infostroke = Instance.new('UIStroke')
+	infostroke.Enabled = false
+	infostroke.Color = Color3.fromHSV(0.44, 1, 1)
+	infostroke.Parent = infoholder
+	addBlur(infoholder)
+end)
+
+run(function()
+	local ActionModifications
+	local Instant
+	local NoMash
+	local NoWall
+	local old, oldindex
+	local await, awaitmash
+	local blacklist = {
+		['Break In'] = true,
+		['Place TNT'] = true
+	}
+	
+	ActionModifications = vape.Categories.Utility:CreateModule({
+		Name = 'ActionModifications',
+		Function = function(callback)
+			if callback then
+				if Instant.Enabled or NoMash.Enabled then
+					old = hookfunction(jb.CircleAction.Press, function(...)
+						local action = jb.CircleAction.Spec
+						if action then
+							if Instant.Enabled and action.Timed and not (action.ReleaseCallback or action.ShouldArrest or action.ShouldBreakout or action.ShouldHotwire or blacklist[action.Name] or await) then
+								action.Timed = false
+								await = task.defer(function()
+									action.Timed = true
+									await = nil
+								end)
+							end
+	
+							if NoMash.Enabled and action.Mash and not awaitmash then
+								action.Mash = false
+								awaitmash = task.defer(function()
+									action.Mash = true
+									awaitmash = nil
+								end)
+							end
+						end
+	
+						return old(...)
+					end)
+				end
+	
+				if NoWall.Enabled then
+					oldindex = debug.getupvalue(jb.UI.CircleAction.UpdateLogic, 1)
+					debug.setconstant(oldindex, 54, 'Part')
+				end
+			else
+				if old then
+					restorefunction(jb.CircleAction.Press)
+					old = nil
+				end
+	
+				if oldindex then
+					debug.setconstant(oldindex, 54, 'NoRay')
+					oldindex = nil
+				end
+			end
+		end,
+		Tooltip = 'Allows you to modify certain properties of actions.'
+	})
+	Instant = ActionModifications:CreateToggle({
+		Name = 'Instant',
+		Function = function()
+			if ActionModifications.Enabled then
+				ActionModifications:Toggle()
+				ActionModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Allows you to instantly complete certain circle actions.',
+		Default = true
+	})
+	NoMash = ActionModifications:CreateToggle({
+		Name = 'No Mash',
+		Function = function()
+			if ActionModifications.Enabled then
+				ActionModifications:Toggle()
+				ActionModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Allows you to instantly complete mash based circle actions.',
+		Default = true
+	})
+	NoWall = ActionModifications:CreateToggle({
+		Name = 'No wallcheck',
+		Function = function()
+			if ActionModifications.Enabled then
+				ActionModifications:Toggle()
+				ActionModifications:Toggle()
+			end
+		end,
+		Tooltip = 'Allows you to interact with all circle actions through walls.',
+		Default = true
+	})
+end)
+
+run(function()
+	local AutoEvict
+	local Whitelist
+	
+	AutoEvict = vape.Categories.Utility:CreateModule({
+		Name = 'AutoEvict',
+		Function = function(callback)
+			if callback then
+				repeat
+					local packet = jb.VehicleController.GetLocalVehiclePacket()
+					if packet and packet.Model then
+						for _, part in packet.Model:GetChildren() do
+							if part.Name == 'Passenger' then
+								local pname = part:FindFirstChild('PlayerName')
+	
+								if pname.Value ~= '' and not table.find(Whitelist.ListEnabled, pname.Value) then
+									jb.VehicleController.attemptPassengerEject(pname.Value)
+								end
+							end
+						end
+					end
+	
+					task.wait(0.2)
+				until not AutoEvict.Enabled
+			end
+		end,
+		Tooltip = 'Automatically eject non-whitelisted players out of your vehicle.'
+	})
+	Whitelist = AutoEvict:CreateTextList({
+		Name = 'Whitelist',
+		Player = true
+	})
+end)
+
+run(function()
+	local AutoLock
+	
+	AutoLock = vape.Categories.Utility:CreateModule({
+		Name = 'AutoLock',
+		Function = function(callback)
+			if callback then
+				repeat
+					local packet = jb.VehicleController.GetLocalVehiclePacket()
+					if packet and packet.Model and packet.Model:GetAttribute('Locked') ~= true then
+						jb.VehicleController.toggleLocalLocked()
+					end
+	
+					task.wait(0.2)
+				until not AutoLock.Enabled
+			end
+		end,
+		Tooltip = 'Automatically lock your vehicle.'
+	})
+end)
+
+run(function()
+	local AutoSolve
+	local CasinoKeypad
+	local CasinoVault
+	local PowerplantFlow
+	local DealerPuzzle
+	local MuseumPuzzle
+	local directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+	local old, oldclose
+	local state
+	local solvethread
+	local bars = {}
+	local spinners = {}
+	local pieces = {}
+	local piecePattern = {
+		['2'] = Vector3.new(0, -38, 0),
+		['3'] = Vector3.new(0, -38, 0),
+		['10'] = Vector3.new(0, -38, 180),
+		['11'] = Vector3.new(0, -38, 180),
+		['12'] = Vector3.new(0, -38, 0),
+		['13'] = Vector3.new(0, -38, 90),
+		['14'] = Vector3.new(0, -38, 0),
+		['19'] = Vector3.new(0, -38, 180),
+		['20'] = Vector3.new(0, -38, -89.999)
+	}
+	
+	local function addVaultPuzzle(door)
+		local light = door:WaitForChild('InnerModel', 10):WaitForChild('LightPtr', 10).Value
+		local base = door:WaitForChild('Part', 10)
+	
+		if light and base and AutoSolve.Enabled then
+			AutoSolve:Clean(light:GetPropertyChangedSignal('Color'):Connect(function()
+				local spec = jb.UI.CircleAction.Spec
+				if light.Color ~= Color3.new(1, 0, 0) and spec and spec.Part == base then
+					task.spawn(jb.UI.CircleAction.Press)
+					task.spawn(jb.UI.CircleAction.Release)
+				end
+			end))
+		end
+	end
+	
+	local function addDealership(dealer)
+		local puzzle = dealer:WaitForChild('GaugePuzzle', 10)
+	
+		if puzzle and AutoSolve.Enabled then
+			bars = {}
+			for _, child in puzzle.Bars:GetChildren() do
+				if child:IsA('Model') and tonumber(child.Name) then
+					table.insert(bars, child)
+				end
+			end
+		end
+	end
+	
+	local function addMuseum(museum)
+		if museum and museum.Name == 'Museum' then
+			spinners = museum.Puzzle1.Spinners:GetChildren()
+			pieces = museum.Puzzle2.Pieces:GetChildren()
+		end
+	end
+	
+	local function deepClone(original)
+		local clone = table.clone(original)
+		for key, val in original do
+			if type(val) == 'table' then
+				clone[key] = deepClone(val)
+			end
+		end
+	
+		return clone
+	end
+	
+	local function solveCasinoKeypad()
+		for _, holder in workspace.Casino.RobberyDoor.Codes:GetChildren() do
+			local label = holder:FindFirstChildWhichIsA('TextLabel', true)
+			if label and label.Text ~= '' then
+				for _, primary in holder:GetChildren() do
+					local sortList = {}
+					for _, comp in holder:GetChildren() do
+						local diff = primary.CFrame:ToObjectSpace(comp.CFrame).Position.X
+	
+						if diff > 0 then
+							table.clear(sortList)
+							break
+						else
+							table.insert(sortList, {comp, diff})
+						end
+					end
+	
+					table.sort(sortList, function(a, b)
+						return a[2] > b[2]
+					end)
+	
+					if #sortList > 0 then
+						for _, code in sortList do
+							local button = code[1]:FindFirstChildWhichIsA('TextLabel', true)
+							button = button and lplr.PlayerGui.AppUI.CasinoKeypad.Buttons:FindFirstChild(button.Text == '0' and '11' or button.Text) or nil
+	
+							if button then
+								firesignal(button.Activated)
+							end
+						end
+	
+						if #sortList == 4 then
+							firesignal(lplr.PlayerGui.AppUI.CasinoKeypad.Buttons['12'].Activated)
+						end
+					end
+				end
+	
+				break
+			end
+		end
+	end
+	
+	local function solvePuzzleFlow(grid)
+		local rows = #grid
+		local columns = #grid[1]
+		local endpoints = {}
+	
+		for row = 1, rows do
+			for column = 1, columns do
+				local color = grid[row][column]
+				if color >= 0 then
+					endpoints[color] = endpoints[color] or {}
+					table.insert(endpoints[color], {row, column})
+				end
+			end
+		end
+	
+		local colors = {}
+		for color, cells in endpoints do
+			if #cells ~= 2 then
+				return nil
+			end
+	
+			table.insert(colors, color)
+		end
+	
+		local function walk(index, row, column)
+			if index > #colors then
+				return true
+			end
+	
+			local color = colors[index]
+			local start = endpoints[color][1]
+			local finish = endpoints[color][2]
+			row = row or start[1]
+			column = column or start[2]
+	
+			if row == finish[1] and column == finish[2] then
+				return walk(index + 1)
+			end
+	
+			for _, direction in directions do
+				local nextRow, nextColumn = row + direction[1], column + direction[2]
+				if nextRow < 1 or nextRow > rows or nextColumn < 1 or nextColumn > columns then
+					continue
+				end
+	
+				if nextRow == finish[1] and nextColumn == finish[2] then
+					if walk(index + 1) then
+						return true
+					end
+	
+					continue
+				end
+	
+				if grid[nextRow][nextColumn] ~= -1 then
+					continue
+				end
+	
+				grid[nextRow][nextColumn] = color
+				if walk(index, nextRow, nextColumn) then
+					return true
+				end
+	
+				grid[nextRow][nextColumn] = -1
+			end
+	
+			return false
+		end
+	
+		if walk(1) then
+			return grid
+		end
+	end
+	
+	local function doPuzzleFlow(solved, grid, state)
+		if solvethread then
+			task.cancel(solvethread)
+			solvethread = nil
+		end
+	
+		solvethread = task.spawn(function()
+			notif('AutoSolve', 'Solving flow puzzle...', 5)
+			local path = {}
+	
+			for row = 1, #grid do
+				for column = 1, #grid[1] do
+					local color = grid[row][column]
+	
+					if color >= 0 and not table.find(path, color) then
+						local curRow, curCol = row, column
+						local visited = {}
+						table.insert(path, color)
+	
+						for i = 1, 50 do
+							local nextStep = false
+							visited[curRow..'|'..curCol] = true
+	
+							for _, direction in directions do
+								local nextRow = curRow + direction[1]
+								local nextColumn = curCol + direction[2]
+	
+								if solved[nextRow] and solved[nextRow][nextColumn] == color and not visited[nextRow..'|'..nextColumn] then
+									nextStep = true
+									grid[nextRow][nextColumn] = color
+									curRow = nextRow
+									curCol = nextColumn
+									task.spawn(state.Draw, state)
+									task.wait(0.08)
+									break
+								end
+							end
+	
+							if not nextStep then
+								if i > 2 then
+									task.spawn(pcall, state.OnConnection)
+								end
+	
+								break
+							end
+						end
+					end
+				end
+			end
+	
+			solvethread = nil
+		end)
+	end
+	
+	local function awaitChange(obj)
+		local bind = Instance.new('BindableEvent')
+		local connection = obj:GetPropertyChangedSignal('Orientation'):Once(function()
+			bind:Fire()
+		end)
+	
+		task.delay(0.5, bind.Fire, bind)
+		bind.Event:Wait()
+		connection:Disconnect()
+		bind:Destroy()
+		return 0
+	end
+	
+	AutoSolve = vape.Categories.Utility:CreateModule({
+		Name = 'AutoSolve',
+		Function = function(callback)
+			if callback then
+				if CasinoKeypad.Enabled then
+					AutoSolve:Clean(lplr.PlayerGui.AppUI.ChildAdded:Connect(function(obj)
+						if obj.Name == 'CasinoKeypad' then
+							task.defer(solveCasinoKeypad)
+						end
+					end))
+	
+					if lplr.PlayerGui.AppUI:FindFirstChild('CasinoKeypad') then
+						task.spawn(solveCasinoKeypad)
+					end
+				end
+	
+				if CasinoVault.Enabled then
+					AutoSolve:Clean(collectionService:GetInstanceAddedSignal('VaultDoorPuzzle'):Connect(addVaultPuzzle))
+					for _, obj in collectionService:GetTagged('VaultDoorPuzzle') do
+						task.spawn(addVaultPuzzle, obj)
+					end
+				end
+	
+				if DealerPuzzle.Enabled then
+					AutoSolve:Clean(collectionService:GetInstanceAddedSignal('DealershipRobbery'):Connect(addDealership))
+					for _, obj in collectionService:GetTagged('DealershipRobbery') do
+						task.spawn(addDealership, obj)
+					end
+	
+					AutoSolve:Clean(task.spawn(function()
+						repeat
+							local spec = jb.UI.CircleAction.Spec
+							if spec and table.find(bars, spec.ValidRoot) then
+								local root = spec.ValidRoot
+	
+								if spec.Holding then
+									local diff = root.Lock.CFrame:ToObjectSpace(root.Meter.CFrame + root.Meter.Size / 2).Y
+									if diff >= 0 then
+										task.spawn(jb.UI.CircleAction.Release)
+									end
+								else
+									task.spawn(jb.UI.CircleAction.Press)
+								end
+							end
+	
+							task.wait(0.05)
+						until false
+					end))
+				end
+	
+				if MuseumPuzzle.Enabled then
+					AutoSolve:Clean(workspace.ChildAdded:Connect(addMuseum))
+					task.spawn(addMuseum, workspace:FindFirstChild('Museum'))
+	
+					AutoSolve:Clean(task.spawn(function()
+						repeat
+							local waitDelay = 0.1
+							if entitylib.isAlive then
+								local localPos = entitylib.character.RootPart.Position
+								for _, spinner in spinners do
+									if (spinner.Position - localPos).Magnitude < 16 and spinner.CFrame.UpVector.Y < 0.99 then
+										fireclickdetector(spinner:FindFirstChildWhichIsA('ClickDetector'))
+										waitDelay = awaitChange(spinner)
+										break
+									end
+								end
+	
+								for _, piece in pieces do
+									if (piece.Position - localPos).Magnitude < 16 and piecePattern[piece.Name] and (piecePattern[piece.Name] - piece.Orientation).Magnitude > 1 then
+										fireclickdetector(piece:FindFirstChildWhichIsA('ClickDetector'))
+										waitDelay = awaitChange(piece)
+										break
+									end
+								end
+							end
+	
+							task.wait(waitDelay)
+						until false
+					end))
+				end
+	
+				if PowerplantFlow.Enabled then
+					state = debug.getupvalue(jb.PuzzleFlow.Init, 3)
+	
+					if type(state) == 'table' and rawget(state, 'SetGrid') then
+						old = hookfunction(state.SetGrid, function(...)
+							task.defer(function()
+								local clone = deepClone(state.Grid)
+								if solvePuzzleFlow(clone) then
+									doPuzzleFlow(clone, state.Grid, state)
+								end
+							end)
+	
+							return old(...)
+						end)
+	
+						oldclose = hookfunction(state.Hide, function(...)
+							if solvethread then
+								task.cancel(solvethread)
+								solvethread = nil
+							end
+	
+							return oldclose(...)
+						end)
+	
+						if state.IsOpen then
+							local clone = deepClone(state.Grid)
+							if solvePuzzleFlow(clone) then
+								doPuzzleFlow(clone, state.Grid, state)
+							end
+						end
+					else
+						state = nil
+					end
+				end
+			else
+				if old then
+					restorefunction(state.SetGrid)
+					old = nil
+				end
+	
+				if oldclose then
+					restorefunction(state.Hide)
+					oldclose = nil
+				end
+	
+				state = nil
+				if solvethread then
+					task.cancel(solvethread)
+					solvethread = nil
+				end
+	
+				table.clear(bars)
+				table.clear(spinners)
+				table.clear(pieces)
+			end
+		end,
+		Tooltip = 'Automatically solve certain robbery actions.'
+	})
+	CasinoKeypad = AutoSolve:CreateToggle({
+		Name = 'Casino Keypad',
+		Function = function()
+			if AutoSolve.Enabled then
+				AutoSolve:Toggle()
+				AutoSolve:Toggle()
+			end
+		end,
+		Default = true,
+		Tooltip = 'Automatically fill and enter in the correct code at the casino keypad door.'
+	})
+	CasinoVault = AutoSolve:CreateToggle({
+		Name = 'Casino Vault',
+		Function = function()
+			if AutoSolve.Enabled then
+				AutoSolve:Toggle()
+				AutoSolve:Toggle()
+			end
+		end,
+		Default = true,
+		Tooltip = 'Automatically complete the crack minigame with casino vault doors.'
+	})
+	PowerplantFlow = AutoSolve:CreateToggle({
+		Name = 'Powerplant Flow',
+		Function = function()
+			if AutoSolve.Enabled then
+				AutoSolve:Toggle()
+				AutoSolve:Toggle()
+			end
+		end,
+		Default = true,
+		Tooltip = 'Automatically complete the puzzle flow minigame at the powerplant and oil rig.\n(big thanks to Stonifam for the solver implementation)'
+	})
+	DealerPuzzle = AutoSolve:CreateToggle({
+		Name = 'Dealership Puzzle',
+		Function = function()
+			if AutoSolve.Enabled then
+				AutoSolve:Toggle()
+				AutoSolve:Toggle()
+			end
+		end,
+		Default = true,
+		Tooltip = 'Automatically complete the bar minigame at the dealership.'
+	})
+	MuseumPuzzle = AutoSolve:CreateToggle({
+		Name = 'Museum Puzzle',
+		Function = function()
+			if AutoSolve.Enabled then
+				AutoSolve:Toggle()
+				AutoSolve:Toggle()
+			end
+		end,
+		Default = true,
+		Tooltip = 'Automatically complete the rotate minigame at the museum.'
+	})
+end)
+
+run(function()
 	local oldnitro
 	
 	InfNitro = vape.Categories.Utility:CreateModule({
@@ -2845,39 +4318,6 @@ run(function()
 			end
 		end,
 		Tooltip = 'Infinite boost for the local car'
-	})
-end)
-
-run(function()
-	local old
-	local await
-	
-	vape.Categories.Utility:CreateModule({
-		Name = 'InstantAction',
-		Function = function(callback)
-			if callback then
-				old = hookfunction(jb.CircleAction.Press, function(...)
-					local action = jb.CircleAction.Spec
-					if action and action.Timed and not (action.ReleaseCallback or action.ShouldArrest or action.ShouldBreakout or action.ShouldHotwire or await) then
-						local old = action.Timed
-	
-						action.Timed = false
-						await = task.defer(function()
-							action.Timed = old
-							await = nil
-						end)
-					end
-	
-					return old(...)
-				end)
-			else
-				if old then
-					restorefunction(jb.CircleAction.Press)
-					old = nil
-				end
-			end
-		end,
-		Tooltip = 'Allows you to instantly complete ProximityPrompt actions'
 	})
 end)
 
@@ -2938,7 +4378,7 @@ run(function()
 				task.spawn(DoSorting)
 			end
 		end,
-		Tooltip = 'Automatically sort hotbar entries'
+		Tooltip = 'Automatically arranges hotbar to your liking.'
 	})
 	
 	for _, team in {'Prisoner', 'Police'} do
@@ -2960,7 +4400,7 @@ run(function()
 end)
 
 run(function()
-	local AutoPickup
+	local AutoLoadout
 	local Lists = {}
 	local Regions = {}
 	local PickupList = {}
@@ -2973,19 +4413,19 @@ run(function()
 		return items and items:FindFirstChild(item) or false
 	end
 	
-	AutoPickup = vape.Categories.Inventory:CreateModule({
-		Name = 'AutoPickup',
+	AutoLoadout = vape.Categories.Inventory:CreateModule({
+		Name = 'AutoLoadout',
 		Function = function(callback)
 			if callback then
 				Regions = collectionService:GetTagged('GunShopRegion')
 				overlapParams.FilterDescendantsInstances = Regions
 	
-				AutoPickup:Clean(collectionService:GetInstanceAddedSignal('GunShopRegion'):Connect(function(obj)
+				AutoLoadout:Clean(collectionService:GetInstanceAddedSignal('GunShopRegion'):Connect(function(obj)
 					table.insert(Regions, obj)
 					overlapParams.FilterDescendantsInstances = Regions
 				end))
 	
-				AutoPickup:Clean(collectionService:GetInstanceRemovedSignal('GunShopRegion'):Connect(function(obj)
+				AutoLoadout:Clean(collectionService:GetInstanceRemovedSignal('GunShopRegion'):Connect(function(obj)
 					local index = table.find(Regions, obj)
 					if index then
 						table.remove(Regions, index)
@@ -3007,21 +4447,145 @@ run(function()
 					end
 	
 					task.wait(0.05)
-				until not AutoPickup.Enabled
+				until not AutoLoadout.Enabled
 			else
 				table.clear(Regions)
 			end
 		end,
-		Tooltip = 'Automatically grab item pickups'
+		Tooltip = 'Automatically equip guns when visting a gun shop.'
 	})
 	
 	for _, team in {'Prisoner', 'Police'} do
-		PickupList[team] = AutoPickup:CreateTextList({
+		PickupList[team] = AutoLoadout:CreateTextList({
 			Name = team,
 			Default = team == 'Prisoner' and {'AK47', 'Shotgun', 'Pistol'} or {'AK47', 'Shotgun'},
 			Placeholder = 'item'
 		})
 	end
+end)
+
+run(function()
+	local BulletTracers
+	local Material
+	local Color
+	local Lifetime
+	local Fade
+	local DrawingToggle
+	local drawingobjs = {}
+	
+	BulletTracers = vape.Legit:CreateModule({
+		Name = 'BulletTracers',
+		Function = function(callback)
+			if callback then
+				TracerHook:Add('BulletTracers', function(...)
+					local self, origin, dir, speed = ...
+					local velocity = dir * speed * self.LifeSpan
+	
+					if not (self.Local and self.IgnoreLocalPlayer) then
+						return
+					end
+	
+					if vtool then
+						local tip = vtool:FindFirstChild('Tip', true)
+						if tip then
+							velocity = CFrame.lookAt(tip.Position, origin + velocity).LookVector * velocity.Magnitude
+							origin = tip.Position
+						end
+					end
+	
+					if DrawingToggle.Enabled then
+						local obj = Drawing.new('Line')
+						obj.Thickness = 2
+						obj.Color = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
+						drawingobjs[obj] = {origin, origin + velocity, os.clock()}
+						task.delay(Lifetime.Value, function()
+							drawingobjs[obj] = nil
+							obj.Visible = false
+							obj:Remove()
+						end)
+					else
+						local obj = Instance.new('Part')
+						obj.Size = Vector3.new(0.1, 0.1, velocity.Magnitude)
+						obj.CFrame = CFrame.lookAt(origin + (velocity / 2), origin + velocity)
+						obj.CanCollide = false
+						obj.CanQuery = false
+						obj.Anchored = true
+						obj.Material = Enum.Material[Material.Value]
+						obj.Color = Color3.fromHSV(Color.Hue, Color.Sat, Color.Value)
+						obj.Transparency = 1 - Color.Opacity
+						obj.Parent = workspace
+						if Fade.Enabled then
+							local tween = tweenService:Create(obj, TweenInfo.new(Lifetime.Value), {
+								Transparency = 1
+							})
+							tween.Completed:Connect(function()
+								tween:Destroy()
+							end)
+							tween:Play()
+						end
+	
+						task.delay(Lifetime.Value, obj.Destroy, obj)
+					end
+				end, 2)
+	
+				if DrawingToggle.Enabled then
+					BulletTracers:Clean(runService.RenderStepped:Connect(function()
+						for obj, data in drawingobjs do
+							local from, vis = gameCamera:WorldToViewportPoint(data[1])
+							local to, vis2 = gameCamera:WorldToViewportPoint(data[2])
+							if vis and vis2 then
+								obj.Visible = true
+								obj.From = Vector2.new(from.X, from.Y)
+								obj.To = Vector2.new(to.X, to.Y)
+								if Fade.Enabled then
+									obj.Transparency = Color.Opacity * (1 - math.clamp((os.clock() - data[3]) / Lifetime.Value, 0, 1))
+								end
+							else
+								obj.Visible = false
+							end
+						end
+					end))
+				end
+			else
+				TracerHook:Remove('BulletTracers')
+			end
+		end,
+		Tooltip = 'Allow you to customize bullet tracers.'
+	})
+	local materials = {'SmoothPlastic'}
+	for _, v in Enum.Material:GetEnumItems() do
+		if v.Name ~= 'SmoothPlastic' then
+			table.insert(materials, v.Name)
+		end
+	end
+	Material = BulletTracers:CreateDropdown({
+		Name = 'Material',
+		List = materials
+	})
+	Color = BulletTracers:CreateColorSlider({
+		Name = 'Tracer Color',
+		DefaultOpacity = 0.5
+	})
+	Lifetime = BulletTracers:CreateSlider({
+		Name = 'Lifetime',
+		Min = 0,
+		Max = 0.5,
+		Default = 0.2,
+		Decimal = 10
+	})
+	Fade = BulletTracers:CreateToggle({
+		Name = 'Fade',
+		Default = true
+	})
+	DrawingToggle = BulletTracers:CreateToggle({
+		Name = 'Drawing',
+		Function = function()
+			if BulletTracers.Enabled then
+				BulletTracers:Toggle()
+				BulletTracers:Toggle()
+			end
+		end
+	})
 end)
 
 run(function()
@@ -3053,6 +4617,10 @@ run(function()
 						return {}
 					end
 				})
+	
+				for _, obj in lplr.PlayerGui:QueryDescendants('GuiBase2d') do
+					obj.AutoLocalize = false
+				end
 	
 				for _, obj in collectionService:GetTagged('DestructibleSpawn') do
 					addInstance(obj)
@@ -3119,6 +4687,13 @@ run(function()
 		Name = 'Viewmodel',
 		Function = function(callback)
 			if callback then
+				TracerHook:Add('Viewmodel', function(...)
+					local self = ...
+					if self.Local and self.IgnoreLocalPlayer then
+						shootTimer = os.clock() + 0.3
+					end
+				end, 1)
+	
 				Viewmodel:Clean(jb.ItemSystemController.OnLocalItemEquipped:Connect(function(item)
 					task.spawn(ToolAdded, item.Model)
 				end))
@@ -3158,6 +4733,8 @@ run(function()
 					end
 				end))
 			else
+				TracerHook:Remove('Viewmodel')
+	
 				if old then
 					for _, inst in old:QueryDescendants('BasePart, Texture, Decal') do
 						inst.LocalTransparencyModifier = 0

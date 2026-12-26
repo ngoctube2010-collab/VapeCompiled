@@ -43,6 +43,7 @@ local arrestCooldown = 0
 local teamCooldown = 0
 local tempTargets = {}
 local gamepasses = {}
+local vtool
 
 local function checkPoint(pos, params)
 	for _, part in workspace:GetPartBoundsInRadius(pos, 0, params) do
@@ -295,9 +296,23 @@ run(function()
 		return true
 	end
 
-	entitylib.isVulnerable = function(entity, attackCheck, skipCheck)
+	entitylib.isVulnerable = function(entity, attackCheck, skipCheck, teamBlacklist)
 		if attackCheck and lplr.Team == teams.Guards and entity.Player.Team == teams.Inmates and not entity.Character:GetAttribute('Hostile') then
 			return false
+		end
+
+		if teamBlacklist then
+			if teamBlacklist[entity.Player.Team.Name] then
+				return false
+			end
+
+			if teamBlacklist.Hostile and entity.Character:GetAttribute('Hostile') then
+				return false
+			end
+
+			if teamBlacklist.Trespassing and entity.Character:GetAttribute('Trespassing') then
+				return false
+			end
 		end
 
 		return entity.Health > 0 and entity.Humanoid:GetState() ~= Enum.HumanoidStateType.Dead and entity.SpawnTime < os.clock() and not entity.Character.FindFirstChildWhichIsA(entity.Character, 'ForceField') and (entity.Player.Team ~= teams.Inmates or (skipCheck or entity.Character:GetAttribute('Trespassing') or entity.Character:GetAttribute('Hostile')))
@@ -315,7 +330,7 @@ run(function()
 				if not vis then continue end
 				local mag = (mouseLocation - Vector2.new(position.x, position.y)).Magnitude
 				if mag > entitysettings.Range then continue end
-				if entitylib.isVulnerable(entity, entitysettings.AttackCheck) then
+				if entitylib.isVulnerable(entity, entitysettings.AttackCheck, entitysettings.SkipTeam, entitysettings.TeamBlacklist) then
 					if entitysettings.RangePosition then
 						local pmag = (entity[entitysettings.Part].Position - localPosition).Magnitude
 						if pmag > entitysettings.RangePosition then continue end
@@ -354,7 +369,7 @@ run(function()
 				if not entity.Targetable then continue end
 				local mag = (entity[entitysettings.Part].Position - localPosition).Magnitude
 				if mag > entitysettings.Range then continue end
-				if entitylib.isVulnerable(entity, entitysettings.AttackCheck) then
+				if entitylib.isVulnerable(entity, entitysettings.AttackCheck, entitysettings.SkipTeam, entitysettings.TeamBlacklist) then
 					table.insert(sortingTable, {
 						Entity = entity,
 						Magnitude = entity.Target and -1 or mag
@@ -389,7 +404,7 @@ run(function()
 				if not (entity.Targetable or entitysettings.SkipTeam and entitylib.targetCheck(entity, true)) then continue end
 				local mag = (entity[entitysettings.Part].Position - localPosition).Magnitude
 				if mag > entitysettings.Range then continue end
-				if entitylib.isVulnerable(entity, entitysettings.AttackCheck, entitysettings.SkipTeam) then
+				if entitylib.isVulnerable(entity, entitysettings.AttackCheck, entitysettings.SkipTeam, entitysettings.TeamBlacklist) then
 					table.insert(sortingTable, {
 						Entity = entity,
 						Magnitude = entity.Target and -1 or mag
@@ -620,7 +635,7 @@ run(function()
 	end
 
 	function Spring:Update(DeltaTime)
-		local IterationsThisFrame = DeltaTime / ((1 / 60) / 8)
+		local IterationsThisFrame = 8
 		local ScaledDeltaTime = DeltaTime * self.Speed / IterationsThisFrame
 
 		for i = 1, math.round(IterationsThisFrame) do
@@ -725,6 +740,7 @@ local mouseClicked
 run(function()
 	local SilentAim
 	local Target
+	local TeamBlacklist
 	local Mode
 	local Range
 	local HitChance
@@ -738,6 +754,8 @@ run(function()
 	local CircleTransparency
 	local CircleFilled
 	local CircleObject
+	local blacklist = {}
+	local toggles = {}
 	local rand = Random.new()
 	local old
 
@@ -808,6 +826,7 @@ run(function()
 			AttackCheck = attackcheck,
 			Wallcheck = Target.Walls.Enabled and true or nil,
 			Wallbang = Wallbang.Enabled and entitylib.character.RootPart.Position or nil,
+			TeamBlacklist = TeamBlacklist.Enabled and blacklist,
 			Part = targetPart,
 			Origin = origin,
 			Players = Target.Players.Enabled,
@@ -894,6 +913,7 @@ run(function()
 								AttackCheck = not taser,
 								Wallcheck = Target.Walls.Enabled and true or nil,
 								Wallbang = Wallbang.Enabled and entitylib.isAlive and entitylib.character.RootPart.Position or nil,
+								TeamBlacklist = TeamBlacklist.Enabled and blacklist,
 								Part = 'Head',
 								Origin = entitylib.isAlive and entitylib.character.Head.Position or Vector3.zero,
 								Players = Target.Players.Enabled
@@ -1014,6 +1034,25 @@ run(function()
 		Name = 'Wallbang',
 		Tooltip = 'Allow you to shoot people through walls when specific conditions are met.\n(If the entity has a valid hitbox position exposed or if the shoot position can be moved past walls (eg hugging walls))'
 	})
+	TeamBlacklist = SilentAim:CreateToggle({
+		Name = 'Team Blacklist',
+		Function = function(callback)
+			for _, toggle in toggles do
+				toggle.Object.Visible = callback
+			end
+		end,
+		Tooltip = 'Ignore teams that are toggled'
+	})
+	for _, team in {'Criminals', 'Inmates', 'Guards', 'Hostile', 'Trespassing'} do
+		toggles[team] = SilentAim:CreateToggle({
+			Name = 'Ignore '..team,
+			Function = function(callback)
+				blacklist[team] = callback
+			end,
+			Darker = true,
+			Visible = false
+		})
+	end
 	SilentAim:CreateToggle({
 		Name = 'Range Circle',
 		Function = function(callback)
@@ -1966,6 +2005,7 @@ run(function()
 	local AngleSlider
 	local Max
 	local Mouse
+	local TeamBlacklist
 	local BoxSwingColor
 	local BoxAttackColor
 	local ParticleTexture
@@ -1976,6 +2016,8 @@ run(function()
 	local Overlay = OverlapParams.new()
 	Overlay.FilterType = Enum.RaycastFilterType.Include
 	local Particles, Boxes, AttackDelay = {}, {}, tick()
+	local blacklist = {}
+	local toggles = {}
 	
 	local function getAttackData()
 		if Mouse.Enabled then
@@ -1997,6 +2039,7 @@ run(function()
 						local entities = entitylib.AllPosition({
 							Range = AttackRange.Value,
 							Wallcheck = Targets.Walls.Enabled or nil,
+							TeamBlacklist = TeamBlacklist.Enabled and blacklist,
 							Part = 'RootPart',
 							Players = Targets.Players.Enabled,
 							NPCs = Targets.NPCs.Enabled,
@@ -2084,7 +2127,28 @@ run(function()
 		Max = 10,
 		Default = 10
 	})
-	Mouse = Killaura:CreateToggle({Name = 'Require mouse down'})
+	Mouse = Killaura:CreateToggle({
+		Name = 'Require mouse down'
+	})
+	TeamBlacklist = Killaura:CreateToggle({
+		Name = 'Team Blacklist',
+		Function = function(callback)
+			for _, toggle in toggles do
+				toggle.Object.Visible = callback
+			end
+		end,
+		Tooltip = 'Ignore teams that are toggled'
+	})
+	for _, team in {'Criminals', 'Inmates', 'Guards', 'Hostile', 'Trespassing'} do
+		toggles[team] = Killaura:CreateToggle({
+			Name = 'Ignore '..team,
+			Function = function(callback)
+				blacklist[team] = callback
+			end,
+			Darker = true,
+			Visible = false
+		})
+	end
 	Killaura:CreateToggle({
 		Name = 'Show target',
 		Function = function(callback)
@@ -2582,6 +2646,29 @@ run(function()
 end)
 
 run(function()
+	local AntiKick
+	
+	AntiKick = vape.Categories.Utility:CreateModule({
+		Name = 'AntiKick',
+		Function = function(callback)
+			if callback then
+				if not setsimulationradius then
+					AntiKick:Toggle()
+					notif('AntiKick', 'missing setsimulationradius', 10, 'warning')
+					return
+				end
+	
+				repeat
+					setsimulationradius(0)
+					task.wait()
+				until not AntiKick.Enabled
+			end
+		end,
+		Tooltip = 'Prevent people from kicking you using the animation method.'
+	})
+end)
+
+run(function()
 	local AutoDetonate
 	local SafeCheck
 	local localc4
@@ -2841,8 +2928,8 @@ run(function()
 	pcall(function()
 		for _, group in textChatService:GetPresetsAsync().categoryGroups do
 			for _, category in group.categories do
-				for _, message in category.messages do
-					Presets[message.value] = message.presetId
+				for _, message in category.contents do
+					Presets[message.text] = message.presetId
 				end
 			end
 		end
@@ -3003,6 +3090,7 @@ end)
 
 run(function()
 	local AutoArmor
+	local Range
 	local pickups = {}
 	
 	AutoArmor = vape.Categories.Inventory:CreateModule({
@@ -3027,7 +3115,7 @@ run(function()
 						local localpos = entitylib.character.RootPart.Position
 	
 						for _, pickup in pickups do
-							if (pickup:GetPivot().Position - localpos).Magnitude < 10 and gamepasses[pickup:GetAttribute('RequiredGamepass')] and AutoArmor.Enabled then
+							if (pickup:GetPivot().Position - localpos).Magnitude < Range.Value and gamepasses[pickup:GetAttribute('RequiredGamepass')] and AutoArmor.Enabled then
 								if pickup.Name == 'Light Vest' and gamepasses[lplr.Team == teams.Criminals and 'Mafia' or 'Riot Police'] then
 									continue
 								end
@@ -3044,6 +3132,15 @@ run(function()
 			end
 		end,
 		Tooltip = 'Automatically equip armor from the wall.'
+	})
+	Range = AutoArmor:CreateSlider({
+		Name = 'Range',
+		Min = 1,
+		Max = 10,
+		Default = 10,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
 	})
 end)
 
@@ -3102,7 +3199,14 @@ run(function()
 	
 	local function DoSorting()
 		table.sort(pl.SwitchTable, function(a, b)
-			return (SortList[a.Tool.name] or 999 + a.Slot) < (SortList[b.Tool.name] or 999 + b.Slot)
+			local prio1 = SortList[a.Tool.name] or 999
+			local prio2 = SortList[b.Tool.name] or 999
+	
+			if prio1 == prio2 then
+				return a.Tool.name < b.Tool.name
+			end
+	
+			return prio1 < prio2
 		end)
 	
 		task.spawn(pl.SwitchUpdate)
@@ -3131,7 +3235,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Automatically sort hotbar entries'
+		Tooltip = 'Automatically arranges hotbar to your liking.'
 	})
 	AutoHotbar:CreateTextList({
 		Name = 'Sort Order',
@@ -3149,14 +3253,19 @@ end)
 
 run(function()
 	local AutoPickup
+	local Range
 	local items = {}
 	local PickupList = {}
 	
 	local function AddPickup(pickup)
-		if pickup:IsA('Model') and pickup.Name ~= 'Model' and pickup:GetAttribute('ToolName') then
+		local isGiver = pickup.Parent == workspace.Prison_ITEMS.giver
+	
+		if pickup:IsA('Model') and pickup.Name ~= 'Model' and pickup.Name ~= 'TouchGiver' and (pickup:GetAttribute('ToolName') or isGiver) then
 			table.insert(items, {
 				pickup,
-				pickup.Name == 'TouchGiver'
+				pickup:FindFirstChildWhichIsA('BasePart', true),
+				isGiver and pickup.Name or pickup:GetAttribute('ToolName'),
+				isGiver
 			})
 		end
 	end
@@ -3174,7 +3283,7 @@ run(function()
 					task.spawn(AddPickup, pickup)
 				end
 	
-				for _, pickup in workspace:QueryDescendants('Model > .TouchGiver') do
+				for _, pickup in workspace.Prison_ITEMS.giver:GetChildren() do
 					task.spawn(AddPickup, pickup)
 				end
 	
@@ -3195,17 +3304,23 @@ run(function()
 	
 						if backpack then
 							for _, pickup in items do
-								if pickup[1].PrimaryPart and (pickup[1].PrimaryPart.Position - localpos).Magnitude < 12 then
-									local tool = pickup[1]:GetAttribute('ToolName')
-									if hasTool(tool, backpack) then
+								local part = pickup[2] or pickup[1].PrimaryPart
+								if part and (part.Position - localpos).Magnitude < Range.Value then
+									if hasTool(pickup[3], backpack) then
 										continue
 									end
 	
-									if pickup[2] and not table.find(PickupList[lplr.Team == teams.Guards and 'Guard' or (lplr.Team == teams.Criminals and 'Criminal' or 'Prisoner')].ListEnabled, tool) then
+									if pickup[4] and (not table.find(PickupList[lplr.Team == teams.Guards and 'Guard' or (lplr.Team == teams.Criminals and 'Criminal' or 'Prisoner')].ListEnabled, pickup[3])) then
 										continue
 									end
 	
-									replicatedStorage.Remotes.GiverPressed:FireServer(pickup[1])
+									if pickup[4] then
+										task.spawn(function()
+											replicatedStorage.Remotes.InteractWithItem:InvokeServer(part)
+										end)
+									else
+										replicatedStorage.Remotes.GiverPressed:FireServer(pickup[1])
+									end
 								end
 							end
 						end
@@ -3217,7 +3332,7 @@ run(function()
 				table.clear(items)
 			end
 		end,
-		Tooltip = 'Automatically grab item pickups'
+		Tooltip = 'Automatically grab item pickups while near item givers.'
 	})
 	
 	for _, team in {'Prisoner', 'Guard', 'Criminal'} do
@@ -3227,6 +3342,16 @@ run(function()
 			Placeholder = 'item'
 		})
 	end
+	
+	Range = AutoPickup:CreateSlider({
+		Name = 'Range',
+		Min = 1,
+		Max = 12,
+		Default = 12,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
 end)
 
 run(function()

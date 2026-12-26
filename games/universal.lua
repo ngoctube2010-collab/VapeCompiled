@@ -16,7 +16,7 @@ local function downloadFile(path, func)
 		local suc, res = pcall(function()
 			return game:HttpGet('https://raw.githubusercontent.com/ngoctube2010-collab/VapeCompiled/'..readfile('newvape/profiles/commit.txt')..'/'..select(1, path:gsub('newvape/', '')), true)
 		end)
-		if not suc or res == '404: Not Found' then
+		if not suc or res:sub(1, 1) == '<' then
 			error(res)
 		end
 		if path:find('.lua') then
@@ -48,6 +48,7 @@ local guiService = cloneref(game:GetService('GuiService'))
 local groupService = cloneref(game:GetService('GroupService'))
 local textChatService = cloneref(game:GetService('TextChatService'))
 local contextService = cloneref(game:GetService('ContextActionService'))
+local collectionService = cloneref(game:GetService('CollectionService'))
 local assetService = cloneref(game:GetService('AssetService'))
 local coreGui = cloneref(game:GetService('CoreGui'))
 local stats = cloneref(game:GetService('Stats'))
@@ -237,7 +238,6 @@ local hash = loadstring(downloadFile('newvape/libraries/hash.lua'), 'hash')()
 local prediction = loadstring(downloadFile('newvape/libraries/prediction.lua'), 'prediction')()
 entitylib = loadstring(downloadFile('newvape/libraries/entity.lua'), 'entitylibrary')()
 local whitelist = {
-	alreadychecked = {},
 	customtags = {},
 	tagcallback = {},
 	data = {WhitelistedUsers = {}},
@@ -249,7 +249,11 @@ local whitelist = {
 	hooked = false,
 	loaded = false,
 	localprio = 0,
-	said = {}
+	said = {},
+	mlist = {},
+	threads = {},
+	alreadychecked = {},
+	animprefix = 'http=507770677|vape|'
 }
 vape.Libraries.entity = entitylib
 vape.Libraries.whitelist = whitelist
@@ -396,38 +400,28 @@ end)
 
 run(function()
 	function whitelist:get(plr)
-		local plrstr = self.hashes[plr.Name..plr.UserId]
-		for _, v in self.data.WhitelistedUsers do
-			if v.hash == plrstr then
-				return v.level, v.attackable or whitelist.localprio >= v.level, v.tags
+		local hash = self.hashes[plr.Name..plr.UserId]
+		for _, entry in self.data.WhitelistedUsers do
+			if entry.hash == hash then
+				return entry.level, entry.attackable or self.localprio >= entry.level, entry.tags
 			end
 		end
 
 		return 0, true
 	end
 
-	function whitelist:isingame()
-		for _, v in playersService:GetPlayers() do
-			if self:get(v) ~= 0 then
-				return true
-			end
-		end
-
-		return false
-	end
-
 	function whitelist:tag(plr, text, rich)
 		local plrtag, newtag = table.clone(select(3, self:get(plr)) or self.customtags[plr.Name] or {}), ''
-		for _, v in self.tagcallback do
-			v(plr, plrtag, rich)
+		for _, callback in self.tagcallback do
+			callback(plr, plrtag, rich)
 		end
 
 		if not text then
 			return plrtag
 		end
 
-		for _, v in plrtag do
-			newtag = newtag..(rich and v.color and '<font color="#'..v.color:ToHex()..'">['..v.text..']</font>' or '['..removeTags(v.text)..']')..' '
+		for _, tag in plrtag do
+			newtag = newtag..(rich and tag.color and '<font color="#'..tag.color:ToHex()..'">['..tag.text..']</font>' or '['..removeTags(tag.text)..']')..' '
 		end
 
 		return newtag
@@ -453,31 +447,149 @@ run(function()
 		return false
 	end
 
+	function whitelist:addEntity(entity)
+		if entity.Player and typeof(entity.Player) == 'Instance' then
+			local plr = entity.Player
+			if self.threads[entity.Character] then
+				task.cancel(self.threads[entity.Character])
+			end
+
+			self.threads[entity.Character] = task.spawn(function()
+				if typeof(entity.Humanoid) == 'Instance' then
+					local animator = entity.Humanoid:WaitForChild('Animator', workspace.StreamingEnabled and math.huge or 10)
+
+					if animator and animator:IsA('Animator') then
+						table.insert(entity.Connections, animator.AnimationPlayed:Connect(function(track)
+							local id = track.Animation.AnimationId
+
+							if id:sub(1, #self.animprefix) == self.animprefix then
+								local data = id:sub(#self.animprefix + 1, #id):split('|')
+
+								if data[1] == 'using' then
+									if self.localprio > 0 and not self.said[plr.UserId] then
+										self.said[plr.UserId] = true
+										notif('Vape', plr.Name..' is using vape!', 60)
+
+										if self:get(plr) == 0 then
+											self.customtags[plr.Name] = {{
+												text = 'VAPE USER',
+												color = Color3.new(1, 1, 0)
+											}}
+										end
+
+										entitylib.Events.EntityUpdated:Fire(entity)
+										self:sendMessage('see|'..plr.UserId)
+									end
+								elseif data[1] == 'mod' and self.localprio > 0 then
+									if not self.mlist[plr.UserId] then
+										self.mlist[plr.UserId] = true
+										table.remove(data, 1)
+
+										if data[1] then
+											local mlist = {}
+											for name, module in vape.Modules do
+												if not module.Dev then
+													table.insert(mlist, module)
+												end
+											end
+
+											table.sort(mlist, function(a, b)
+												return a.Name < b.Name
+											end)
+
+											local useList = {}
+											for _, entry in data[1]:split('') do
+												if mlist[string.byte(entry)] then
+													table.insert(useList, mlist[string.byte(entry)].Name)
+												end
+											end
+
+											local channel = textChatService.ChatInputBarConfiguration.TargetTextChannel or textChatService:FindFirstChildWhichIsA('TextChannel', true)
+											if channel then
+												channel:DisplaySystemMessage(plr.Name..'\'s Modules:\n'..table.concat(useList, '\n'))
+											end
+
+											table.clear(useList)
+											table.clear(mlist)
+										end
+									end
+								elseif self:get(plr) > 0 then
+									if data[1] == 'see' and data[2] == tostring(lplr.UserId) then
+										if self.animthread then
+											task.cancel(self.animthread)
+											self.animthread = nil
+										end
+									elseif data[1] == 'cmd' then
+										table.remove(data, 1)
+										task.spawn(function()
+											self:process(table.concat(data, ' '), plr)
+										end)
+									end
+								end
+							end
+						end))
+					end
+				end
+			end)
+		end
+	end
+
+	function whitelist:sendMessage(msg, needResponse)
+		if self.animthread then
+			task.cancel(self.animthread)
+		end
+
+		self.animthread = task.spawn(function()
+			repeat
+				local animator = entitylib.isAlive and entitylib.character.Character:FindFirstChildWhichIsA('Animator', true) or nil
+
+				if animator then
+					local anim = Instance.new('Animation')
+					anim.AnimationId = (self.animprefix..msg):sub(1, 256)
+					local track = animator:LoadAnimation(anim)
+					track:Play()
+					track:Stop()
+
+					if not needResponse then
+						break
+					end
+				end
+
+				task.wait(1)
+			until false
+		end)
+	end
+
 	local olduninject
-	function whitelist:playeradded(v, joined)
-		if self:get(v) ~= 0 then
-			if self.alreadychecked[v.UserId] then return end
-			self.alreadychecked[v.UserId] = true
+	function whitelist:playeradded(plr, joined)
+		local cprio = self:get(plr)
+		if cprio ~= 0 then
+			if self.alreadychecked[plr.UserId] then return end
+			self.alreadychecked[plr.UserId] = true
 			self:hook()
 
-			if self.localprio == 0 then
-				olduninject = vape.Uninject
-				vape.Uninject = function()
-					notif('Vape', 'No escaping the private members :)', 10)
+			if cprio > self.localprio then
+				self:sendMessage('using', true)
+
+				if self.localprio == 0 then
+					olduninject = vape.Uninject
+					vape.Uninject = function()
+						notif('Vape', 'NO ESCAPE.', 10)
+					end
 				end
 			end
 		end
 	end
 
-	function whitelist:process(msg, plr)
+	function whitelist:process(msg, plr, isLocal)
 		if self.localprio < self:get(plr) or plr == lplr then
 			local args = msg:split(' ')
 			table.remove(args, 1)
 
-			if self:getplayer(args[1], plr) then
+			if self:getplayer(args[1], plr) or isLocal then
 				table.remove(args, 1)
-				for cmd, func in self.commands do
-					if msg:sub(1, cmd:len() + 1):lower() == ';'..cmd:lower() then
+				for cmd, func in self[isLocal and 'scmds' or 'cmds'] do
+					if msg:sub(1, #cmd):lower() == cmd:lower() then
 						func(args, plr)
 						return true
 					end
@@ -488,34 +600,24 @@ run(function()
 		return false
 	end
 
-	function whitelist:newchat(obj, plr, skip)
-		obj.PrefixText = self:tag(plr, true, true)..(obj.PrefixText or '')
-
-		if not skip and self:process(obj.Text, plr) then
-			obj.Visible = false
-		end
-	end
-
 	function whitelist:oldchat(func)
 		local msgtable, oldchat = debug.getupvalue(func, 3)
 		if typeof(msgtable) == 'table' and msgtable.CurrentChannel then
-			whitelist.oldchattable = msgtable
+			self.oldchattable = msgtable
 		end
 
-		oldchat = hookfunction(func, function(data, ...)
+		oldchat = hookfunction(func, function(...)
+			local data = ...
 			local plr = playersService:GetPlayerByUserId(data.SpeakerUserId)
+
 			if plr then
 				data.ExtraData.Tags = data.ExtraData.Tags or {}
-				for _, v in self:tag(plr) do
-					table.insert(data.ExtraData.Tags, {TagText = v.text, TagColor = v.color})
-				end
-
-				if data.Message and self:process(data.Message, plr) then
-					data.Message = ''
+				for _, tag in self:tag(plr) do
+					table.insert(data.ExtraData.Tags, {TagText = tag.text, TagColor = tag.color})
 				end
 			end
 
-			return oldchat(data, ...)
+			return oldchat(...)
 		end)
 
 		vape:Clean(function()
@@ -527,49 +629,105 @@ run(function()
 		if self.hooked then return end
 		self.hooked = true
 
+		for _, entity in entitylib.List do
+			self:addEntity(entity)
+		end
+
+		vape:Clean(entitylib.Events.EntityAdded:Connect(function(entity)
+			self:addEntity(entity)
+		end))
+
+		vape:Clean(function()
+			for _, thread in self.threads do
+				task.cancel(thread)
+			end
+
+			if self.animthread then
+				task.cancel(self.animthread)
+				self.animthread = nil
+			end
+
+			table.clear(self.threads)
+		end)
+
+		if self.localprio > 0 then
+			local cmdbar = Instance.new('TextBox')
+			cmdbar.BackgroundTransparency = 0.5
+			cmdbar.BackgroundColor3 = Color3.new()
+			cmdbar.BorderSizePixel = 0
+			cmdbar.ClearTextOnFocus = true
+			cmdbar.FontFace = Font.fromEnum(Enum.Font.Arimo)
+			cmdbar.Size = UDim2.new(1, 0, 0, 30)
+			cmdbar.TextColor3 = Color3.new(1, 1, 1)
+			cmdbar.TextSize = 24
+			cmdbar.Visible = false
+			cmdbar.Parent = vape.gui
+
+			vape:Clean(inputService.InputEnded:Connect(function(input)
+				if input.KeyCode == Enum.KeyCode.RightBracket and (not inputService:GetFocusedTextBox()) and next(self.said) then
+					cmdbar.Visible = true
+					cmdbar:CaptureFocus()
+				end
+			end))
+
+			vape:Clean(cmdbar.FocusLost:Connect(function(isEnter)
+				cmdbar.Visible = false
+
+				if isEnter then
+					self:process(cmdbar.Text, lplr, true)
+					self:sendMessage('cmd|'..cmdbar.Text:gsub(' ', '|'))
+				end
+			end))
+		end
+
 		if textChatService.ChatVersion == Enum.ChatVersion.TextChatService then
 			if getcallbackvalue and restorefunction and hookfunction then
-				local old
-				task.spawn(function()
-					vape:Clean(function()
-						if old then
-							restorefunction(old)
-							old = nil
+				local old, hook
+				local function ChatHook(...)
+					local msg = ...
+					local data = hook(...)
+					local plr = msg.TextSource and playersService:GetPlayerByUserId(msg.TextSource.UserId)
+
+					if plr then
+						if not (data and data:IsA('TextChatMessageProperties') and data.PrefixText ~= '') then
+							data = Instance.new('TextChatMessageProperties')
+							data.PrefixText = msg.PrefixText
+							data.Text = msg.Text
 						end
-					end)
 
+						data.PrefixText = self:tag(plr, true, true)..(data.PrefixText or '')
+					end
+
+					return data
+				end
+
+				vape:Clean(task.spawn(function()
 					repeat
-						local current = getcallbackvalue(textChatService, 'OnIncomingMessage')
+						local new = getcallbackvalue(textChatService, 'OnIncomingMessage')
 
-						if old ~= current and current then
+						if old ~= new then
 							if old then
 								restorefunction(old)
 							end
 
-							local hook
-							hook = hookfunction(current, function(...)
-								local msg = ...
-								local data = hook(...)
-								local plr = msg.TextSource and playersService:GetPlayerByUserId(msg.TextSource.UserId)
-
-								if plr then
-									if not (data and data:IsA('TextChatMessageProperties') and data.PrefixText ~= '') then
-										data = Instance.new('TextChatMessageProperties')
-										data.PrefixText = msg.PrefixText
-										data.Text = msg.Text
-									end
-
-									self:newchat(data, plr, msg.Status ~= Enum.TextChatMessageStatus.Success)
-								end
-
-								return data
-							end)
-
-							old = current
+							old = new
+							if new then
+								hook = hookfunction(new, function(...)
+									return ChatHook(...)
+								end)
+							end
 						end
 
 						task.wait(0.1)
-					until vape.Loaded == nil
+					until false
+				end))
+
+				vape:Clean(function()
+					if old then
+						restorefunction(old)
+						old = nil
+						hook = nil
+					end
 				end)
 			end
 		elseif replicatedStorage:FindFirstChild('DefaultChatSystemChatEvents') then
@@ -591,7 +749,7 @@ run(function()
 		end
 	end
 
-	function whitelist:announce(text)
+	function whitelist:announce(text, img)
 		local success, sendToast = pcall(function()
 			local getAppIdHook = getrenv().require(game:GetService('CorePackages').Workspace.Packages._Workspace.AppCommonLib.AppCommonLib.Release.getNumericalApplicationId)
 			local messageBusHook = getrenv().require(game:GetService('CorePackages').Workspace.Packages._Workspace.MessageBus.MessageBus.MessageBus)
@@ -601,7 +759,7 @@ run(function()
 			end)
 
 			local localizationService = game:GetService('LocalizationService')
-			local root = game:GetService('CorePackages').Workspace.Packages._Index.NotificationModalsManager.NotificationModalsManager
+			local root = game:GetService('CorePackages').Workspace.Packages._Index.NotificationModalsManager
 			local reactBlox = getrenv().require(root.ReactRoblox)
 			local react = getrenv().require(root.React)
 			local UIBlox = getrenv().require(root.UIBlox)
@@ -610,7 +768,6 @@ run(function()
 			local localization = getrenv().require(root.InExperienceLocales).Localization
 			local localProvider = getrenv().require(root.Localization).LocalizationProvider
 			local defaultTheme = getrenv().require(root.Style).StyleProviderWithDefaultTheme
-			local renderGui = nil
 
 			local function createToast(content)
 				return react.createElement(localProvider, {
@@ -633,26 +790,23 @@ run(function()
 			end
 
 			return function(content)
-				if not renderGui then
-					local folder = Instance.new('Folder')
-					folder.Name = 'UIBloxToast'
-					folder.Parent = game:GetService('CoreGui')
-					folder.ChildRemoved:Once(function()
-						folder:Destroy()
-						renderGui = nil
-					end)
-
-					renderGui = reactBlox.createRoot(folder)
-				end
+				local folder = Instance.new('Folder')
+				folder.Name = 'UIBloxToast'
+				folder.Parent = game:GetService('CoreGui')
+				local renderGui = reactBlox.createRoot(folder)
 
 				renderGui:render(react.createElement(createToast, content))
+				task.delay(21, function()
+					renderGui:unmount()
+					folder:Destroy()
+				end)
 			end
 		end)
 
 		if success then
 			return sendToast({
 				toastTitle = text,
-				iconImage = getvapeasset('newvape/assets/new/vape.png'),
+				iconImage = img or getvapeasset('newvape/assets/new/vape.png'),
 				swipeUpDismiss = true,
 				onActivated = function() end
 			})
@@ -675,7 +829,7 @@ run(function()
 		bkg.AnchorPoint = Vector2.new(0.5, 0.5)
 		bkg.BackgroundTransparency = 1
 		bkg.Image = 'rbxasset://LuaPackages/Packages/_Index/FoundationImages/FoundationImages/SpriteSheets/img_set_1x_3.png'
-		bkg.ImageRectOffset = Vector2.new(490, 196)
+		bkg.ImageRectOffset = Vector2.new(490, 168)
 		bkg.ImageRectSize = Vector2.new(21, 21)
 		bkg.ScaleType = Enum.ScaleType.Slice
 		bkg.SliceCenter = Rect.new(10, 10, 11, 11)
@@ -723,7 +877,7 @@ run(function()
 		iconframe.Parent = mainframe
 		local icon = Instance.new('ImageLabel')
 		icon.Size = UDim2.fromOffset(36, 36)
-		icon.Image = getvapeasset('newvape/assets/new/vape.png')
+		icon.Image = img or getvapeasset('newvape/assets/new/vape.png')
 		icon.BackgroundTransparency = 1
 		icon.Parent = iconframe
 		constraint.MaxSize = Vector2.new(math.max(getfontbounds(text, 20, textlabel.FontFace).X + 80, 600), math.huge)
@@ -745,31 +899,32 @@ run(function()
 	end
 
 	function whitelist:update(first)
-		local suc = pcall(function()
+		local success = pcall(function()
 			local _, subbed = pcall(function()
 				return game:HttpGet('https://github.com/ngoctube2010-collab/whitelists')
 			end)
 			local commit = subbed:find('currentOid')
 			commit = commit and subbed:sub(commit + 13, commit + 52) or nil
 			commit = commit and #commit == 40 and commit or 'main'
-			whitelist.textdata = game:HttpGet('https://raw.githubusercontent.com/ngoctube2010-collab/whitelists/'..commit..'/PlayerWhitelist.json', true)
+			self.textdata = game:HttpGet('https://raw.githubusercontent.com/ngoctube2010-collab/whitelists/'..commit..'/PlayerWhitelist.json', true)
 		end)
-		if not suc or not hash or not whitelist.get then return true end
-		whitelist.loaded = true
 
-		if not first or whitelist.textdata ~= whitelist.olddata then
+		if not success or not hash or not self.get then return true end
+		self.loaded = true
+
+		if not first or self.textdata ~= self.olddata then
 			if not first then
-				whitelist.olddata = isfile('newvape/profiles/whitelist.json') and readfile('newvape/profiles/whitelist.json') or nil
+				self.olddata = isfile('newvape/profiles/whitelist.json') and readfile('newvape/profiles/whitelist.json') or nil
 			end
 
-			local suc, res = pcall(function()
-				return httpService:JSONDecode(whitelist.textdata)
+			local suc, data = pcall(function()
+				return httpService:JSONDecode(self.textdata)
 			end)
 
-			whitelist.data = suc and type(res) == 'table' and res or whitelist.data
-			whitelist.localprio = whitelist:get(lplr)
+			self.data = suc and type(data) == 'table' and data or self.data
+			self.localprio = self:get(lplr)
 
-			for _, v in whitelist.data.WhitelistedUsers do
+			for _, v in self.data.WhitelistedUsers do
 				if v.tags then
 					for _, tag in v.tags do
 						tag.color = Color3.fromRGB(unpack(tag.color))
@@ -777,49 +932,74 @@ run(function()
 				end
 			end
 
-			if not whitelist.connection then
-				whitelist.connection = playersService.PlayerAdded:Connect(function(v)
-					whitelist:playeradded(v, true)
+			if not self.connection then
+				self.connection = playersService.PlayerAdded:Connect(function(plr)
+					whitelist:playeradded(plr, true)
 				end)
-				vape:Clean(whitelist.connection)
+
+				vape:Clean(self.connection)
+				vape:Clean(playersService.PlayerRemoving:Connect(function(plr)
+					self.said[plr.UserId] = nil
+					self.alreadychecked[plr.UserId] = nil
+				end))
 			end
 
-			for _, v in playersService:GetPlayers() do
-				whitelist:playeradded(v)
+			for _, plr in playersService:GetPlayers() do
+				whitelist:playeradded(plr)
 			end
 
 			if entitylib.Running and vape.Loaded then
 				entitylib.refresh()
 			end
 
-			if whitelist.textdata ~= whitelist.olddata then
-				if whitelist.data.Announcement.expiretime > os.time() then
-					local targets = whitelist.data.Announcement.targets
+			if self.textdata ~= self.olddata then
+				if self.data.Announcement.expiretime > os.time() then
+					local targets = self.data.Announcement.targets
 					targets = targets == 'all' and {tostring(lplr.UserId)} or targets:split(',')
 
 					if table.find(targets, tostring(lplr.UserId)) then
-						whitelist:announce(whitelist.data.Announcement.text)
+						self:announce(self.data.Announcement.text)
 					end
 				end
-				whitelist.olddata = whitelist.textdata
+
+				self.olddata = self.textdata
 				pcall(function()
-					writefile('newvape/profiles/whitelist.json', whitelist.textdata)
+					writefile('newvape/profiles/whitelist.json', self.textdata)
 				end)
 			end
 
-			if whitelist.data.KillVape then
+			if self.data.KillVape then
 				vape:Uninject()
 				return true
 			end
 
-			if whitelist.data.BlacklistedUsers[tostring(lplr.UserId)] then
-				task.spawn(lplr.kick, lplr, whitelist.data.BlacklistedUsers[tostring(lplr.UserId)])
+			if self.data.BlacklistedUsers[tostring(lplr.UserId)] then
+				task.spawn(lplr.kick, lplr, self.data.BlacklistedUsers[tostring(lplr.UserId)])
 				return true
 			end
 		end
 	end
 
-	whitelist.commands = {
+	whitelist.scmds = {
+		showmodules = function()
+			table.clear(whitelist.mlist)
+		end,
+		cmds = function()
+			local channel = textChatService.ChatInputBarConfiguration.TargetTextChannel or textChatService:FindFirstChildWhichIsA('TextChannel', true)
+
+			if channel then
+				local list = {}
+				for cmd in whitelist.cmds do
+					table.insert(list, cmd)
+				end
+
+				table.sort(list)
+				channel:DisplaySystemMessage('Command List:\n'..table.concat(list, '\n'))
+			end
+		end
+	}
+
+	whitelist.cmds = {
 		crash = function()
 			task.spawn(function()
 				repeat
@@ -850,9 +1030,12 @@ run(function()
 			workspace.Gravity = tonumber(args[1]) or workspace.Gravity
 		end,
 		jump = function()
-			if entitylib.isAlive and entitylib.character.Humanoid.FloorMaterial ~= Enum.Material.Air then
-				entitylib.character.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-			end
+			task.spawn(function()
+				runService.RenderStepped:Wait()
+				if entitylib.isAlive then
+					entitylib.character.Humanoid.Jump = true
+				end
+			end)
 		end,
 		kick = function(args)
 			task.spawn(function()
@@ -865,6 +1048,11 @@ run(function()
 				entitylib.character.Humanoid.Health = 0
 			end
 		end,
+		whisper = function(args, plr)
+			task.spawn(function()
+				whitelist:announce(table.concat(args, ' '), playersService:GetUserThumbnailAsync(plr.User, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420))
+			end)
+		end,
 		reveal = function()
 			task.delay(0.1, function()
 				if textChatService.ChatVersion == Enum.ChatVersion.TextChatService then
@@ -874,21 +1062,43 @@ run(function()
 				end
 			end)
 		end,
+		showmodules = function()
+			local mlist = {}
+			for name, module in vape.Modules do
+				if not module.Dev then
+					table.insert(mlist, module)
+				end
+			end
+
+			table.sort(mlist, function(a, b)
+				return a.Name < b.Name
+			end)
+
+			local list = ''
+			for index, module in mlist do
+				if module.Enabled then
+					list ..= string.char(index)
+				end
+			end
+
+			table.clear(mlist)
+			whitelist:sendMessage('mod|'..list)
+		end,
 		shutdown = function()
 			game:Shutdown()
 		end,
 		toggle = function(args)
 			if #args < 1 then return end
 			if args[1]:lower() == 'all' then
-				for i, v in vape.Modules do
-					if i ~= 'Panic' and i ~= 'ServerHop' and i ~= 'Rejoin' then
-						v:Toggle()
+				for name, module in vape.Modules do
+					if name ~= 'Panic' and name ~= 'ServerHop' and name ~= 'Rejoin' then
+						module:Toggle()
 					end
 				end
 			else
-				for i, v in vape.Modules do
-					if i:lower() == args[1]:lower() then
-						v:Toggle()
+				for name, module in vape.Modules do
+					if name:lower() == args[1]:lower() then
+						module:Toggle()
 						break
 					end
 				end
@@ -908,6 +1118,7 @@ run(function()
 				if vape.ThreadFix then
 					setthreadidentity(8)
 				end
+
 				olduninject(vape)
 			else
 				vape:Uninject()
@@ -920,18 +1131,18 @@ run(function()
 		end
 	}
 
-	task.spawn(function()
+	--[[vape:Clean(task.spawn(function()
 		repeat
 			if whitelist:update(whitelist.loaded) then
 				return
 			end
 
-			task.wait(10)
-		until vape.Loaded == nil
-	end)
+			task.wait(30)
+		until false
+	end))]]
 
 	vape:Clean(function()
-		table.clear(whitelist.commands)
+		table.clear(whitelist.cmds)
 		table.clear(whitelist.data)
 		table.clear(whitelist)
 	end)
@@ -1175,7 +1386,7 @@ run(function()
 		List = {'Tool', 'Click', 'RightClick'},
 		Tooltip = 'Tool - Automatically uses roblox tools (eg. swords)\nClick - Left click\nRightClick - Right click'
 	})
-	CPS = AutoClicker:CreateTwoSlider({
+	CPS = AutoClicker:CreateRangeSlider({
 		Name = 'CPS',
 		Min = 1,
 		Max = 20,
@@ -2691,9 +2902,12 @@ end)
 
 run(function()
 	local Invisible
+	local Dynamic
 	local oldcf
 	local animtrack
 	local proper = true
+	local params = RaycastParams.new()
+	params.RespectCanCollide = true
 	
 	local function animationTrickery()
 		if entitylib.isAlive then
@@ -2731,15 +2945,39 @@ run(function()
 				end)
 	
 				Invisible:Clean(runService.Heartbeat:Connect(function(dt)
-					if entitylib.isAlive then
-						local isR15 = entitylib.character.Humanoid.RigType == Enum.HumanoidRigType.R15
-						local root = entitylib.character.RootPart
-						local cf = root.CFrame - Vector3.new(0, entitylib.character.Humanoid.HipHeight + (root.Size.Y / 2) - 1, 0)
-						oldcf = root.CFrame
+					task.defer(function()
+						if entitylib.isAlive then
+							local hum = entitylib.character.Humanoid
+							local root = entitylib.character.RootPart
+							local isR15 = hum.RigType == Enum.HumanoidRigType.R15
+							local offset = isR15 and hum.HipHeight + (root.Size.Y / 2) or 0
 	
-						root.CFrame = cf * CFrame.Angles(math.rad(isR15 and 180 or 90), 0, 0)
-						animtrack:AdjustWeight(100)
-					end
+							if hum.Sit then
+								oldcf = nil
+								return
+							end
+	
+							if isR15 then
+								if Dynamic.Enabled then
+									params.FilterDescendantsInstances = {lplr.Character, gameCamera}
+									params.CollisionGroup = root.CollisionGroup
+	
+									local ray = workspace:Blockcast(root.CFrame, Vector3.new(2, 0.1, 1), Vector3.new(0, -offset, 0), params)
+									if ray then
+										offset = (root.Position.Y - ray.Position.Y) - 1
+									else
+										offset = 0
+									end
+								else
+									offset -= 1
+								end
+							end
+	
+							oldcf = root.CFrame
+							root.CFrame = (root.CFrame - Vector3.new(0, offset, 0)) * CFrame.Angles(math.rad(isR15 and 180 or 90), 0, 0)
+							animtrack:AdjustWeight(100)
+						end
+					end)
 				end))
 	
 				Invisible:Clean(entitylib.Events.LocalAdded:Connect(function(char)
@@ -2762,6 +3000,11 @@ run(function()
 			end
 		end,
 		Tooltip = 'Turns you invisible using animations.'
+	})
+	Dynamic = Invisible:CreateToggle({
+		Name = 'Dynamic',
+		Tooltip = 'Dynamically adjust your position to be as close to the ground as possible.',
+		Default = true
 	})
 end)
 
@@ -2925,7 +3168,7 @@ run(function()
 	Targets = Killaura:CreateTargets({
 		Players = true
 	})
-	CPS = Killaura:CreateTwoSlider({
+	CPS = Killaura:CreateRangeSlider({
 		Name = 'Attacks per Second',
 		Min = 1,
 		Max = 20,
@@ -3415,7 +3658,7 @@ run(function()
 				fflag = nil
 			end
 		end,
-		Tooltip = 'Phase/Clip through walls. (Hold Left Shift to use Phase over Spider)'
+		Tooltip = 'Lets you Phase/Clip through walls. (Hold Left Shift to use Phase over Spider)'
 	})
 	Mode = Phase:CreateDropdown({
 		Name = 'Mode',
@@ -4121,7 +4364,7 @@ run(function()
 			DistanceLimit.Object.Visible = callback
 		end
 	})
-	DistanceLimit = Arrows:CreateTwoSlider({
+	DistanceLimit = Arrows:CreateRangeSlider({
 		Name = 'Player Distance',
 		Min = 0,
 		Max = 256,
@@ -4173,7 +4416,7 @@ run(function()
 	
 			Threads[entity] = task.spawn(function()
 				if entity.Player and entity.SpawnTime > os.clock() then
-					task.wait(0.5)
+					entity.Player.CharacterAppearanceLoaded:Wait()
 				end
 	
 				entity.Character.Archivable = true
@@ -4961,7 +5204,7 @@ run(function()
 			DistanceLimit.Object.Visible = callback
 		end
 	})
-	DistanceLimit = ESP:CreateTwoSlider({
+	DistanceLimit = ESP:CreateRangeSlider({
 		Name = 'Player Distance',
 		Min = 0,
 		Max = 256,
@@ -5061,6 +5304,7 @@ run(function()
 				chair.Color = Color3.fromRGB(21, 21, 21)
 				chair.Size = Vector3.new(2.16, 3.6, 2.3) / Vector3.new(12.37, 20.636, 13.071)
 				chair.CanCollide = false
+				chair.CanQuery = false
 				chair.Massless = true
 				chair.MeshId = 'rbxassetid://12972961089'
 				chair.Material = Enum.Material.SmoothPlastic
@@ -5094,6 +5338,7 @@ run(function()
 				chairarms.CFrame = chair.CFrame * CFrame.new(-0.169, -1.129, -0.013)
 				chairarms.MeshId = 'rbxassetid://12972673898'
 				chairarms.CanCollide = false
+				chairarms.CanQuery = false
 				chairarms.Parent = chair
 				local chairarmsweld = Instance.new('WeldConstraint')
 				chairarmsweld.Part0 = chairarms
@@ -5106,6 +5351,7 @@ run(function()
 				chairlegs.CFrame = chair.CFrame * CFrame.new(0.047, -2.324, 0)
 				chairlegs.MeshId = 'rbxassetid://13003181606'
 				chairlegs.CanCollide = false
+				chairlegs.CanQuery = false
 				chairlegs.Parent = chair
 				local chairfan = Instance.new('MeshPart')
 				chairfan.Color = chair.Color
@@ -5114,6 +5360,7 @@ run(function()
 				chairfan.CFrame = chair.CFrame * CFrame.new(0, -1.873, 0)
 				chairfan.MeshId = 'rbxassetid://13004977292'
 				chairfan.CanCollide = false
+				chairfan.CanQuery = false
 				chairfan.Parent = chair
 				local trails = {}
 	
@@ -5792,7 +6039,7 @@ run(function()
 			DistanceLimit.Object.Visible = callback
 		end
 	})
-	DistanceLimit = NameTags:CreateTwoSlider({
+	DistanceLimit = NameTags:CreateRangeSlider({
 		Name = 'Player Distance',
 		Min = 0,
 		Max = 256,
@@ -6228,7 +6475,7 @@ run(function()
 				table.clear(models)
 			end
 		end,
-		Tooltip = 'Change the player models to a Mesh'
+		Tooltip = 'Change player models into a specified MeshId.'
 	})
 	Mode = PlayerModel:CreateDropdown({
 		Name = 'Mode',
@@ -6316,6 +6563,7 @@ run(function()
 	local Radar
 	local Targets
 	local DotStyle
+	local Scale
 	local PlayerColor
 	local Clamp
 	local Reference = {}
@@ -6370,21 +6618,24 @@ run(function()
 					end
 					Added(entity)
 				end
+	
 				Radar:Clean(entitylib.Events.EntityAdded:Connect(function(entity)
 					if Reference[entity] then
 						Removed(entity)
 					end
 					Added(entity)
 				end))
+	
 				Radar:Clean(vape.Categories.Friends.ColorUpdate.Event:Connect(function()
 					for entity, dot in Reference do
 						dot.BackgroundColor3 = entitylib.getEntityColor(entity) or Color3.fromHSV(PlayerColor.Hue, PlayerColor.Sat, PlayerColor.Value)
 					end
 				end))
+	
 				Radar:Clean(runService.RenderStepped:Connect(function()
 					for entity, dot in Reference do
 						if entitylib.isAlive then
-							local dt = CFrame.lookAlong(entitylib.character.RootPart.Position, gameCamera.CFrame.LookVector * Vector3.new(1, 0, 1)):PointToObjectSpace(entity.RootPart.Position)
+							local dt = CFrame.lookAlong(entitylib.character.RootPart.Position, gameCamera.CFrame.LookVector * Vector3.new(1, 0, 1)):PointToObjectSpace(entity.RootPart.Position) * Scale.Value
 							dot.Position = UDim2.fromOffset(Clamp.Enabled and math.clamp(108 + dt.X, 2, 214) or 108 + dt.X, Clamp.Enabled and math.clamp(108 + dt.Z, 8, 214) or 108 + dt.Z)
 						end
 					end
@@ -6413,6 +6664,13 @@ run(function()
 				dot.UICorner.CornerRadius = UDim.new(val == 'Circles' and 1 or 0, 0)
 			end
 		end
+	})
+	Scale = Radar:CreateSlider({
+		Name = 'Scale',
+		Min = 0,
+		Max = 2,
+		Default = 1,
+		Decimal = 10
 	})
 	PlayerColor = Radar:CreateColorSlider({
 		Name = 'Player Color',
@@ -6489,14 +6747,15 @@ end)
 run(function()
 	local Search
 	local List
+	local TagList
 	local Color
 	local FillTransparency
 	local Reference = {}
 	local Folder = Instance.new('Folder')
 	Folder.Parent = vape.holder
 	
-	local function Add(obj)
-		if not table.find(List.ListEnabled, obj.Name) then return end
+	local function Add(obj, tag)
+		if not (tag or table.find(List.ListEnabled, obj.Name)) then return end
 		if obj:IsA('BasePart') or obj:IsA('Model') then
 			local size = obj:IsA('Model') and obj:GetExtentsSize() or obj.Size
 			local box = Instance.new('BoxHandleAdornment')
@@ -6526,6 +6785,25 @@ run(function()
 				for _, obj in workspace:QueryDescendants('BasePart, Model') do
 					Add(obj)
 				end
+	
+				if #TagList.ListEnabled > 0 then
+					for _, tag in TagList.ListEnabled do
+						Search:Clean(collectionService:GetInstanceAddedSignal(tag):Connect(function(obj)
+							Add(obj, true)
+						end))
+	
+						Search:Clean(collectionService:GetInstanceRemovedSignal(tag):Connect(function(obj)
+							if Reference[obj] then
+								Reference[obj]:Destroy()
+								Reference[obj] = nil
+							end
+						end))
+	
+						for _, obj in collectionService:GetTagged(tag) do
+							Add(obj, true)
+						end
+					end
+				end
 			else
 				Folder:ClearAllChildren()
 				table.clear(Reference)
@@ -6535,6 +6813,15 @@ run(function()
 	})
 	List = Search:CreateTextList({
 		Name = 'Parts',
+		Function = function()
+			if Search.Enabled then
+				Search:Toggle()
+				Search:Toggle()
+			end
+		end
+	})
+	TagList = Search:CreateTextList({
+		Name = 'Tags',
 		Function = function()
 			if Search.Enabled then
 				Search:Toggle()
@@ -7348,7 +7635,7 @@ run(function()
 			end
 	
 			self.Headers = {
-				Cookie = 'sp_dc='..readfile('newvape/profiles/spotify.txt')..';',
+				Cookie = 'sp_dc='..readfile('newvape/profiles/spotify.txt'):gsub('[\r\n]+', '')..';',
 				['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0'
 			}
 	
@@ -7591,7 +7878,7 @@ run(function()
 			DistanceLimit.Object.Visible = callback
 		end
 	})
-	DistanceLimit = Tracers:CreateTwoSlider({
+	DistanceLimit = Tracers:CreateRangeSlider({
 		Name = 'Player Distance',
 		Min = 0,
 		Max = 256,
@@ -7658,7 +7945,7 @@ run(function()
 				WaypointFolder:ClearAllChildren()
 			end
 		end,
-		Tooltip = 'Mark certain spots with a visual indicator'
+		Tooltip = 'Mark certain spots with a visual indicator.'
 	})
 	FontOption = Waypoints:CreateFont({
 		Name = 'Font',
@@ -7802,7 +8089,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Plays a specific animation of your choosing at a certain speed'
+		Tooltip = 'Plays a specific animation of your choosing at a certain speed.'
 	})
 	IDBox = AnimationPlayer:CreateTextBox({
 		Name = 'Animation',
@@ -7864,7 +8151,7 @@ run(function()
 				end))
 			end
 		end,
-		Tooltip = 'Prevents you from getting knocked down in a ragdoll state'
+		Tooltip = 'Prevents you from getting knocked down in a ragdoll state.'
 	})
 end)
 
@@ -7885,12 +8172,22 @@ run(function()
 				end))
 			end
 		end,
-		Tooltip = 'Automatically rejoins into a new server if you get disconnected / kicked'
+		Tooltip = 'Automatically rejoins into a new server if you get disconnected / kicked.'
 	})
 	Sort = AutoRejoin:CreateDropdown({
 		Name = 'Sort',
 		List = {'Descending', 'Ascending'},
 		Tooltip = 'Descending - Prefers full servers\nAscending - Prefers empty servers'
+	})
+	AutoRejoin:CreateButton({
+		Name = 'Rejoin Previous Server',
+		Function = function()
+			notif('AutoRejoin', shared.vapeserverhopprevious and 'Rejoining previous server...' or 'Cannot find previous server', 5)
+	
+			if shared.vapeserverhopprevious then
+				teleportService:TeleportToPlaceInstance(game.PlaceId, shared.vapeserverhopprevious)
+			end
+		end
 	})
 end)
 
@@ -8094,7 +8391,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Automatically types in chat'
+		Tooltip = 'Automatically types specified messages in chat.'
 	})
 	Lines = ChatSpammer:CreateTextList({
 		Name = 'Lines',
@@ -8149,7 +8446,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Disables GetPropertyChangedSignal detections for movement'
+		Tooltip = 'Disables GetPropertyChangedSignal detections for movement.'
 	})
 end)
 
@@ -8202,45 +8499,6 @@ run(function()
 end)
 
 run(function()
-	local LogSpammer
-	local Message
-	local rand = Random.new()
-	
-	LogSpammer = vape.Categories.Utility:CreateModule({
-		Name = 'LogSpammer',
-		Function = function(callback)
-			if callback then
-				local useSignal = true
-	
-				repeat
-					if entitylib.isAlive then
-						local animator = entitylib.character.Humanoid:FindFirstChildWhichIsA('Animator')
-	
-						if animator then
-							if replicatesignal and useSignal then
-								useSignal = pcall(replicatesignal, animator.OnCombinedUpdate, ('http=507770677'..utf8.char(rand:NextInteger(1, 65535))..Message.Value):sub(1, 256), true, 0, 0.0001, 0, 0, Enum.AnimationPriority.Core, true, 255)
-							else
-								local anim = Instance.new('Animation')
-								anim.AnimationId = ('http=507770677'..utf8.char(rand:NextInteger(1, 65535))..Message.Value):sub(1, 256)
-								local track = animator:LoadAnimation(anim)
-								track:Play(0, 0.0001, 0)
-							end
-						end
-					end
-	
-					task.wait()
-				until not LogSpammer.Enabled
-			end
-		end,
-		Tooltip = 'Use animations to spam the console of people ingame'
-	})
-	Message = LogSpammer:CreateTextBox({
-		Name = 'Message',
-		Placeholder = 'text (242 character limit)'
-	})
-end)
-
-run(function()
 	local Panic
 	
 	Panic = vape.Categories.Utility:CreateModule({
@@ -8255,7 +8513,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Disables all currently enabled modules'
+		Tooltip = 'Disables all currently enabled modules.'
 	})
 end)
 
@@ -8276,7 +8534,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Rejoins the server'
+		Tooltip = 'Rejoins the current server.'
 	})
 end)
 
@@ -8292,7 +8550,7 @@ run(function()
 				serverHop(nil, Sort.Value)
 			end
 		end,
-		Tooltip = 'Teleports into a unique server'
+		Tooltip = 'Teleports into another server.'
 	})
 	Sort = ServerHop:CreateDropdown({
 		Name = 'Sort',
@@ -8433,7 +8691,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Detects people with a staff rank ingame'
+		Tooltip = 'Detects people with a staff rank ingame.'
 	})
 	Mode = StaffDetector:CreateDropdown({
 		Name = 'Mode',
@@ -8538,7 +8796,7 @@ run(function()
 				table.clear(modified)
 			end
 		end,
-		Tooltip = 'Allow you to adjust the HoldDuration time of a ProximityPrompt'
+		Tooltip = 'Allow you to adjust the HoldDuration time of a ProximityPrompt.'
 	})
 	Mode = FastProxPrompt:CreateDropdown({
 		Name = 'Mode',
@@ -8569,7 +8827,7 @@ run(function()
 	local Freecam
 	local Mode
 	local Value
-	local randomkey, module, old = httpService:GenerateGUID(false)
+	local module, old
 	
 	Freecam = vape.Categories.World:CreateModule({
 		Name = 'Freecam',
@@ -8626,7 +8884,8 @@ run(function()
 						end
 					end))
 	
-					contextService:BindActionAtPriority('FreecamKeyboard'..randomkey, function()
+					local rand = httpService:GenerateGUID(false)
+					contextService:BindActionAtPriority(rand, function()
 						return Enum.ContextActionResult.Sink
 					end, false, Enum.ContextActionPriority.High.Value,
 						Enum.KeyCode.W,
@@ -8638,12 +8897,12 @@ run(function()
 						Enum.KeyCode.Up,
 						Enum.KeyCode.Down
 					)
+	
+					Freecam:Clean(function()
+						contextService:UnbindAction(rand)
+					end)
 				end
 			else
-				pcall(function()
-					contextService:UnbindAction('FreecamKeyboard'..randomkey)
-				end)
-	
 				if module and old then
 					module.activeCameraController.GetSubjectPosition = old
 					module = nil
@@ -8721,7 +8980,7 @@ run(function()
 				end
 			end
 		end,
-		Tooltip = 'Changes the rate you fall'
+		Tooltip = 'Changes the rate you fall.'
 	})
 	Mode = Gravity:CreateDropdown({
 		Name = 'Mode',
@@ -8745,25 +9004,40 @@ end)
 
 run(function()
 	local MurderMystery
-	local murderer, sheriff, oldtargetable, oldgetcolor
+	local murderers, sheriffs = {}, {}
+	local oldtargetable, oldgetcolor
+	local connections = {}
+	
+	local function safeRemove(tab, obj)
+		local index = table.find(tab, obj)
+		if index then
+			table.remove(tab, index)
+		end
+	end
 	
 	local function itemAdded(tool, plr)
-		if tool:IsA('Tool') then
+		if tool:IsA('Tool') and not connections[tool] then
 			local check = tool:FindFirstChild('IsGun') and 'sheriff' or tool:FindFirstChild('KnifeServer') and 'murderer' or nil
 			check = check or tool.Name:lower():find('knife') and 'murderer' or tool.Name:lower():find('gun') and 'sheriff' or nil
 	
-			if check == 'murderer' and plr ~= murderer then
-				murderer = plr
-	
-				if plr.Character then
+			if check then
+				if check == 'murderer' and not table.find(murderers, plr) then
+					table.insert(murderers, plr)
+					entitylib.refresh()
+				elseif check == 'sheriff' and not table.find(sheriffs, plr) then
+					table.insert(sheriffs, plr)
 					entitylib.refresh()
 				end
-			elseif check == 'sheriff' and plr ~= sheriff then
-				sheriff = plr
 	
-				if plr.Character then
-					entitylib.refresh()
-				end
+				connections[tool] = tool.AncestryChanged:Connect(function(_, parent)
+					if parent == nil then
+						safeRemove(murderers, plr)
+						safeRemove(sheriffs, plr)
+	
+						entitylib.refresh()
+						connections[tool] = nil
+					end
+				end)
 			end
 		end
 	end
@@ -8799,7 +9073,8 @@ run(function()
 					if isFriend(entity, true) then
 						return Color3.fromHSV(vape.Categories.Friends.Options['Friends color'].Hue, vape.Categories.Friends.Options['Friends color'].Sat, vape.Categories.Friends.Options['Friends color'].Value)
 					end
-					return murderer == entity and Color3.new(1, 0.3, 0.3) or sheriff == entity and Color3.new(0, 0.5, 1) or nil
+	
+					return table.find(murderers, entity) and Color3.new(1, 0.3, 0.3) or table.find(sheriffs, entity) and Color3.new(0, 0.5, 1) or nil
 				end
 	
 				entitylib.targetCheck = function(entity)
@@ -8807,11 +9082,11 @@ run(function()
 						return false
 					end
 	
-					if murderer == lplr then
+					if table.find(murderers, lplr) then
 						return true
 					end
 	
-					return murderer == entity.Player or sheriff == entity.Player
+					return table.find(murderers, entity.Player) or table.find(sheriffs, entity.Player)
 				end
 	
 				for _, plr in playersService:GetPlayers() do
@@ -8821,9 +9096,17 @@ run(function()
 				MurderMystery:Clean(playersService.PlayerAdded:Connect(playerAdded))
 				entitylib.refresh()
 			else
+				table.clear(murderers)
+				table.clear(sheriffs)
 				entitylib.getEntityColor = oldgetcolor
 				entitylib.targetCheck = oldtargetable
 				entitylib.refresh()
+	
+				for _, connection in connections do
+					connection:Disconnect()
+				end
+	
+				table.clear(connections)
 			end
 		end,
 		Tooltip = 'Automatic murder mystery teaming based on equipped roblox tools.'
@@ -8995,10 +9278,15 @@ end)
 run(function()
 	local Xray
 	local List
+	local NoHum
 	local modified = {}
 	
 	local function modifyPart(part)
 		if part:IsA('BasePart') and not table.find(List.ListEnabled, part.Name) then
+			if NoHum.Enabled and (part.Parent:IsA('Model') and part.Parent:FindFirstChildWhichIsA('Humanoid') or part:FindFirstAncestorWhichIsA('Model'):FindFirstChildWhichIsA('Humanoid')) then
+				return
+			end
+	
 			modified[part] = true
 			part.LocalTransparencyModifier = 0.5
 		end
@@ -9030,6 +9318,16 @@ run(function()
 				Xray:Toggle()
 			end
 		end
+	})
+	NoHum = Xray:CreateToggle({
+		Name = 'No Humanoid',
+		Function = function()
+			if Xray.Enabled then
+				Xray:Toggle()
+				Xray:Toggle()
+			end
+		end,
+		Tooltip = 'Ensure that humanoids are unaffected by Xray'
 	})
 end)
 
@@ -10496,6 +10794,75 @@ run(function()
 	local corner = Instance.new('UICorner')
 	corner.CornerRadius = UDim.new(0, 4)
 	corner.Parent = label
+end)
+
+run(function()
+	local GameTheme
+	local Mode
+	local Modes = {
+		Winter = function()
+			local part = Instance.new('Part')
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CastShadow = false
+			part.Size = Vector3.one * 200
+			part.Transparency = 1
+			part.Parent = workspace
+			local particleemitter = Instance.new('ParticleEmitter')
+			particleemitter.Acceleration = Vector3.new(0, -4, 0)
+			particleemitter.EmissionDirection = Enum.NormalId.Bottom
+			particleemitter.LightEmission = 1
+			particleemitter.LightInfluence = 1
+			particleemitter.Rate = 400
+			particleemitter.RotSpeed = NumberRange.new(6, 12)
+			particleemitter.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.75, 0.3),
+				NumberSequenceKeypoint.new(1, 0.75, 0.3)
+			})
+			particleemitter.Parent = part
+	
+			local oldSettings = {lightingService.Ambient, lightingService.EnvironmentDiffuseScale, lightingService.EnvironmentSpecularScale, lightingService.FogEnd}
+			lightingService.Ambient = Color3.fromRGB(0, 242, 255)
+			lightingService.EnvironmentDiffuseScale = 0
+			lightingService.EnvironmentSpecularScale = 0
+			lightingService.FogEnd = 900
+	
+			GameTheme:Clean(part)
+			GameTheme:Clean(runService.RenderStepped:Connect(function()
+				if entitylib.isAlive then
+					part.CFrame = CFrame.new(entitylib.character.RootPart.Position)
+				end
+			end))
+	
+			GameTheme:Clean(function()
+				lightingService.Ambient = oldSettings[1]
+				lightingService.EnvironmentDiffuseScale = oldSettings[2]
+				lightingService.EnvironmentSpecularScale = oldSettings[3]
+				lightingService.FogEnd = oldSettings[4]
+			end)
+		end
+	}
+	
+	GameTheme = vape.Legit:CreateModule({
+		Name = 'GameTheme',
+		Function = function(callback)
+			if callback then
+				Modes[Mode.Value]()
+			end
+		end,
+		Tooltip = 'funny'
+	})
+	Mode = GameTheme:CreateDropdown({
+		Name = 'Mode',
+		List = {'Winter'},
+		Function = function()
+			if GameTheme.Enabled then
+				GameTheme:Toggle()
+				GameTheme:Toggle()
+			end
+		end
+	})
 end)
 
 run(function()

@@ -22,13 +22,14 @@ end
 local playersService = cloneref(game:GetService('Players'))
 local inputService = cloneref(game:GetService('UserInputService'))
 local guiService = cloneref(game:GetService('GuiService'))
+local httpService = cloneref(game:GetService('HttpService'))
 
 local function downloadFile(path, func)
 	if not isfile(path) then
 		local suc, res = pcall(function()
 			return game:HttpGet('https://raw.githubusercontent.com/ngoctube2010-collab/VapeCompiled/'..readfile('newvape/profiles/commit.txt')..'/'..select(1, path:gsub('newvape/', '')), true)
 		end)
-		if not suc or res == '404: Not Found' then
+		if not suc or res:sub(1, 1) == '<' then
 			error(res)
 		end
 		if path:find('.lua') then
@@ -75,6 +76,24 @@ local function finishLoading()
 			queue_on_teleport(teleportScript)
 		end
 	end))
+
+	if request and identifyexecutor and not shared.VapeDeveloper then
+		task.spawn(request, {
+			Url = 'https://inhaler.dev/script/metrics.txt',
+			Method = 'GET',
+			Headers = {
+				['User-Agent'] = select(1, identifyexecutor())
+			}
+		})
+
+		task.spawn(request, {
+			Url = 'https://inhaler.dev/script/metrics_game.txt',
+			Method = 'GET',
+			Headers = {
+				['User-Agent'] = vape.Place or game.PlaceId
+			}
+		})
+	end
 
 	if not shared.vapereload then
 		if not vape.Categories then return end
@@ -171,12 +190,17 @@ if not shared.VapeIndependent then
 		loadstring(readfile('newvape/games/'..game.PlaceId..'.lua'), tostring(game.PlaceId))(...)
 	else
 		if not shared.VapeDeveloper then
-			local success, data = pcall(downloadFile, 'newvape/games/'..game.PlaceId..'.lua')
-			if success then
-				loadstring(data, tostring(game.PlaceId))(...)
+			local games = httpService:JSONDecode(downloadFile('newvape/games.json')) or {}
+
+			if table.find(games, game.PlaceId) then
+				local success, data = pcall(downloadFile, 'newvape/games/'..game.PlaceId..'.lua')
+				if success then
+					loadstring(data, tostring(game.PlaceId))(...)
+				end
 			end
 		end
 	end
+
 	finishLoading()
 else
 	vape.Init = finishLoading
