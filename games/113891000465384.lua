@@ -542,6 +542,12 @@ run(function()
 		return cloneref(game:GetService('VirtualInputManager'))
 	end)
 	
+	local HudLayout, TouchKeys
+	pcall(function()
+		HudLayout = require(replicatedStorage.Shared.Logic.HudLayout)
+		TouchKeys = require(replicatedStorage.Client.TouchKeys)
+	end)
+	
 	local Particles, Boxes, AttackDelay = {}, {}, os.clock()
 	local currentTarget
 	local oldAim
@@ -561,20 +567,61 @@ run(function()
 		return closest
 	end
 	
+	local function getLayoutAttackCenter()
+		if not (HudLayout and TouchKeys) then
+			return nil
+		end
+	
+		local ok, layout = pcall(function()
+			return HudLayout.compute(TouchKeys.screen())
+		end)
+		local rect = ok and type(layout) == 'table' and layout.attack or nil
+		if type(rect) == 'table' and rect.x and rect.y and rect.w and rect.h then
+			return rect
+		end
+	
+		return nil
+	end
+	
 	local function findTouchAttackButton()
 		if cachedAttackBtn and cachedAttackBtn:IsDescendantOf(lplr.PlayerGui) and cachedAttackBtn.Visible then
 			return cachedAttackBtn
 		end
 	
 		cachedAttackBtn = nil
+		local rect = getLayoutAttackCenter()
+		local bestByPos
+	
 		for _, obj in lplr.PlayerGui:GetDescendants() do
 			if obj:IsA('GuiButton') and obj.Visible then
-				local name = obj.Name:lower()
-				if name:find('attack') or name:find('swing') or name:find('hit') or name:find('slash') then
+				local full = obj:GetFullName():lower()
+				if full:find('attack') or full:find('swing') or full:find('hit') or full:find('slash') or full:find('melee') then
 					cachedAttackBtn = obj
 					return obj
 				end
+	
+				for _, child in obj:GetChildren() do
+					if child:IsA('TextLabel') then
+						local txt = child.Text:lower()
+						if txt == 'attack' or txt == 'swing' or txt == 'hit' then
+							cachedAttackBtn = obj
+							return obj
+						end
+					end
+				end
+	
+				if rect and not bestByPos then
+					local pos = obj.AbsolutePosition
+					if math.abs(pos.X - rect.x) <= 8 and math.abs(pos.Y - rect.y) <= 8 and obj.AbsoluteSize.X >= 20 then
+						bestByPos = obj
+					end
+				end
 			end
+		end
+	
+		if bestByPos then
+			cachedAttackBtn = bestByPos
+			return bestByPos
 		end
 	
 		return nil
@@ -591,18 +638,27 @@ run(function()
 		if inputService.TouchEnabled then
 			local btn = findTouchAttackButton()
 			if btn then
-				if firesignal then
-					pcall(firesignal, btn.MouseButton1Down)
-					pcall(firesignal, btn.Activated)
-					pcall(firesignal, btn.MouseButton1Up)
-					return
-				elseif vim then
-					local cPos = (btn.AbsolutePosition + btn.AbsoluteSize / 2) + guiService:GetGuiInset()
-					vim:SendTouchEvent(0, 0, cPos.X, cPos.Y)
+				if vim then
+					local sgGui = btn:FindFirstAncestorOfClass('ScreenGui')
+					local inset = (sgGui and sgGui.IgnoreGuiInset) and Vector2.zero or guiService:GetGuiInset()
+					local cPos = btn.AbsolutePosition + btn.AbsoluteSize / 2 + inset
+					vim:SendTouchEvent(5, 0, cPos.X, cPos.Y)
 					task.wait(0.016)
-					vim:SendTouchEvent(0, 2, cPos.X, cPos.Y)
+					vim:SendTouchEvent(5, 2, cPos.X, cPos.Y)
+					return
+				elseif firesignal then
+					pcall(firesignal, btn.Activated)
 					return
 				end
+			end
+	
+			local rect = getLayoutAttackCenter()
+			if rect and vim then
+				local cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+				vim:SendTouchEvent(5, 0, cx, cy)
+				task.wait(0.016)
+				vim:SendTouchEvent(5, 2, cx, cy)
+				return
 			end
 		end
 	
