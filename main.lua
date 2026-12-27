@@ -190,9 +190,13 @@ if not shared.VapeIndependent then
 		loadstring(readfile('newvape/games/'..game.PlaceId..'.lua'), tostring(game.PlaceId))(...)
 	else
 		if not shared.VapeDeveloper then
-			local games = httpService:JSONDecode(downloadFile('newvape/games.json')) or {}
+			local suc, gamesData = pcall(downloadFile, 'newvape/games.json')
+			local ok, games = false, nil
+			if suc then
+				ok, games = pcall(httpService.JSONDecode, httpService, gamesData)
+			end
 
-			if table.find(games, game.PlaceId) then
+			if not (ok and type(games) == 'table') or table.find(games, game.PlaceId) then
 				local success, data = pcall(downloadFile, 'newvape/games/'..game.PlaceId..'.lua')
 				if success then
 					loadstring(data, tostring(game.PlaceId))(...)
