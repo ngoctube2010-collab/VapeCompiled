@@ -3728,3 +3728,4 @@ run(function()
 		Name = 'Blacklist',
 		Default = {'blowgun', 'snowball', 'mine', 'hide_bush', 'bear_trap'}
 	})
+end)
