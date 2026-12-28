@@ -862,52 +862,166 @@ for _, v in {'AutoClicker', 'TriggerBot', 'HitBoxes', 'Killaura', 'AutoRejoin', 
 end
 
 run(function()
-	local SilentAura
+	local InstantHitreg
+	local old
 	
-	local function Hook(res)
-		local entity = entitylib.EntityPosition({
-			Part = 'RootPart',
-			Range = 25,
-			Players = true,
-			Origin = res[1]
-		})
-	
-		if entity then
-			local cmag, closest = 9999, entity.RootPart.Position
-			for _, part in entity.Character:GetChildren() do
-				if part:IsA('BasePart') then
-					local pos = part:GetClosestPointOnSurface(res[1])
-					local mag = (pos - res[1]).Magnitude
-					if mag < cmag then
-						closest, cmag = pos, mag
+	InstantHitreg = vape.Categories.Combat:CreateModule({
+		Name = 'InstantHitreg',
+		Function = function(callback)
+			if callback then
+				old = hookfunction(task.delay, function(...)
+					local _, func = ...
+					if debug.info(func, 'n') == 'impact' then
+						return task.spawn(select(2, ...))
 					end
+	
+					return old(...)
+				end)
+			else
+				if old then
+					restorefunction(task.delay)
+					old = nil
 				end
 			end
+		end,
+		Tooltip = 'Instantly register impacts from weapons.'
+	})
+end)
+
+
+run(function()
+	local SilentAura
+	local Targets
+	local AutoSwing
+	local pressed = false
+	local old
 	
-			targetinfo.Targets[entity] = os.clock() + 1
-			res[2] = CFrame.lookAt(res[1], closest).LookVector * res[2].Magnitude
-			return true
+	local function Hook(...)
+		local name = debug.info(3, 'n')
+		if name == 'meet' or name == 'try' then
+			local res = table.pack(old(...))
+			local entity = entitylib.EntityPosition({
+				Part = 'RootPart',
+				Range = ...,
+				Players = Targets.Players.Enabled,
+				NPCs = Targets.NPCs.Enabled,
+				Origin = res[1]
+			})
+	
+			if entity then
+				local cmag, closest = 9999, entity.RootPart.Position
+				for _, part in entity.Character:GetChildren() do
+					if part:IsA('BasePart') then
+						local pos = part:GetClosestPointOnSurface(res[1])
+						local mag = (pos - res[1]).Magnitude
+	
+						if name == 'meet' and part.Name == 'Head' and debug.getstack(3, 1).reach > cmag then
+							closest, cmag = pos, mag
+							break
+						end
+	
+						if mag < cmag then
+							closest, cmag = pos, mag
+						end
+					end
+				end
+	
+				targetinfo.Targets[entity] = os.clock() + 1
+				res[2] = CFrame.lookAt(res[1], closest).LookVector * res[2].Magnitude
+			end
+	
+			return unpack(res, 1, res.n)
 		end
 	
-		return false
+		return old(...)
+	end
+	
+	local function DownHook(...)
+		return olddown(...)
 	end
 	
 	SilentAura = vape.Categories.Combat:CreateModule({
 		Name = 'SilentAura',
 		Function = function(callback)
 			if callback then
-				if sg and sg.SetAimHook then
-					sg.SetAimHook('SilentAura', 5, Hook)
+				old = hookfunction(sg.CameraController.aim, function(...)
+					return Hook(...)
+				end)
+	
+				if AutoSwing.Enabled then
+					repeat
+						local state = sg.Hand.state
+						if state.class == 'sword' or state.class == 'spear' or state.class == 'dagger' then
+							local origin = sg.CameraController.eye().Position
+							local profiled = sg.Strike.profile(state.item) or {reach = 14}
+							local entity = entitylib.EntityPosition({
+								Part = 'RootPart',
+								Range = profiled.reach + 4,
+								Players = Targets.Players.Enabled,
+								NPCs = Targets.NPCs.Enabled,
+								Origin = origin
+							})
+	
+							if entity then
+								local found = false
+								for _, part in entity.Character:GetChildren() do
+									if part:IsA('BasePart') then
+										local pos = part:GetClosestPointOnSurface(origin)
+										local mag = (pos - origin).Magnitude
+	
+										if mag < profiled.reach then
+											found = true
+											break
+										end
+									end
+								end
+	
+								if not found then
+									entity = nil
+								end
+							end
+	
+							if entity then
+								sg.CombatController.press(true)
+								pressed = true
+							elseif pressed then
+								pressed = false
+								sg.CombatController.press(false)
+							end
+						end
+	
+						task.wait(0.05)
+					until not SilentAura.Enabled
 				end
 			else
-				if sg and sg.SetAimHook then
-					sg.SetAimHook('SilentAura', 5, nil)
+				if old then
+					restorefunction(sg.CameraController.aim)
+					old = nil
+				end
+	
+				if olddown then
+					restorefunction(sg.Input.down)
+					olddown = nil
+				end
+	
+				if pressed then
+					pressed = false
+					sg.CombatController.press(false)
 				end
 			end
 		end,
-		Tooltip = 'silly'
+		Tooltip = 'Silently adjust your aim towards nearby enemies.'
+	})
+	Targets = SilentAura:CreateTargets({
+		Players = true,
+		NPCs = true
+	})
+	AutoSwing = SilentAura:CreateToggle({
+		Name = 'Auto swing',
+		Default = true
 	})
 end)
+
 
 run(function()
 	local Sprint
@@ -928,6 +1042,7 @@ run(function()
 		Tooltip = 'Sets your sprinting to true.'
 	})
 end)
+
 
 run(function()
 	local Velocity
@@ -991,6 +1106,416 @@ run(function()
 	})
 	Targeting = Velocity:CreateToggle({Name = 'Only when targeting'})
 end)
+
+local Fly
+local LongJump
+
+
+run(function()
+	local Options = {TPTiming = os.clock()}
+	local Mode
+	local FloatMode
+	local State
+	local MoveMethod
+	local UpKey
+	local DownKey
+	local VerticalValue
+	local BounceLength
+	local BounceDelay
+	local FloatTPGround
+	local FloatTPAir
+	local CustomProperties
+	local WallCheck
+	local PlatformStanding
+	local Platform, YLevel, OldYLevel
+	local w, s, a, d, up, down = 0, 0, 0, 0, 0, 0
+	local rayCheck = RaycastParams.new()
+	rayCheck.RespectCanCollide = true
+	Options.rayCheck = rayCheck
+
+	local Functions
+	Functions = {
+		Velocity = function()
+			entitylib.character.RootPart.AssemblyLinearVelocity = (entitylib.character.RootPart.AssemblyLinearVelocity * Vector3.new(1, 0, 1)) + Vector3.new(0, 2.25 + ((up + down) * VerticalValue.Value), 0)
+		end,
+		Impulse = function(options, moveDirection)
+			local root = entitylib.character.RootPart
+			local diff = (Vector3.new(0, 2.25 + ((up + down) * VerticalValue.Value), 0) - root.AssemblyLinearVelocity) * Vector3.new(0, 1, 0)
+
+			if diff.Magnitude > 2 then
+				root:ApplyImpulse(diff * root.AssemblyMass)
+			end
+		end,
+		CFrame = function(dt)
+			local root = entitylib.character.RootPart
+			if not YLevel then
+				YLevel = root.Position.Y
+			end
+
+			YLevel = YLevel + ((up + down) * VerticalValue.Value * dt)
+			if WallCheck.Enabled then
+				rayCheck.FilterDescendantsInstances = {lplr.Character, gameCamera}
+				rayCheck.CollisionGroup = root.CollisionGroup
+				local ray = workspace:Raycast(root.Position, Vector3.new(0, YLevel - root.Position.Y, 0), rayCheck)
+				if ray then
+					YLevel = ray.Position.Y + entitylib.character.HipHeight
+				end
+			end
+
+			root.AssemblyLinearVelocity *= Vector3.new(1, 0, 1)
+			root.CFrame += Vector3.new(0, YLevel - root.Position.Y, 0)
+		end,
+		Bounce = function()
+			Functions.Velocity()
+			entitylib.character.RootPart.AssemblyLinearVelocity += Vector3.new(0, ((os.clock() % BounceDelay.Value) / BounceDelay.Value > 0.5 and 1 or -1) * BounceLength.Value, 0)
+		end,
+		Floor = function()
+			Platform.CFrame = down ~= 0 and CFrame.identity or entitylib.character.RootPart.CFrame + Vector3.new(0, -(entitylib.character.HipHeight + 0.5), 0)
+		end,
+		TP = function(dt)
+			Functions.CFrame(dt)
+
+			if os.clock() % (FloatTPAir.Value + FloatTPGround.Value) > FloatTPAir.Value then
+				OldYLevel = OldYLevel or YLevel
+				rayCheck.FilterDescendantsInstances = {lplr.Character, gameCamera}
+				rayCheck.CollisionGroup = entitylib.character.RootPart.CollisionGroup
+				local ray = workspace:Raycast(entitylib.character.RootPart.Position, Vector3.new(0, -1000, 0), rayCheck)
+				if ray then
+					YLevel = ray.Position.Y + entitylib.character.HipHeight
+				end
+			else
+				if OldYLevel then
+					YLevel = OldYLevel
+					OldYLevel = nil
+				end
+			end
+		end,
+		Jump = function(dt)
+			local root = entitylib.character.RootPart
+			if not YLevel then
+				YLevel = root.Position.Y
+			end
+
+			YLevel = YLevel + ((up + down) * VerticalValue.Value * dt)
+			if root.Position.Y < YLevel then
+				entitylib.character.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+		end
+	}
+
+	Fly = vape.Categories.Blatant:CreateModule({
+		Name = 'Fly',
+		Function = function(callback)
+			if Platform then
+				Platform.Parent = callback and gameCamera or nil
+			end
+
+			frictionTable.Fly = callback and CustomProperties.Enabled or nil
+			updateVelocity()
+			if callback then
+				Fly:Clean(runService.PreSimulation:Connect(function(dt)
+					if entitylib.isAlive then
+						if PlatformStanding.Enabled then
+							entitylib.character.Humanoid.PlatformStand = true
+							entitylib.character.RootPart.AssemblyAngularVelocity = Vector3.zero
+							entitylib.character.RootPart.CFrame = CFrame.lookAlong(entitylib.character.RootPart.CFrame.Position, gameCamera.CFrame.LookVector)
+						end
+
+						if State.Value ~= 'None' then
+							entitylib.character.Humanoid:ChangeState(Enum.HumanoidStateType[State.Value])
+						end
+
+						SpeedMethods[Mode.Value](Options, TargetStrafeVector or MoveMethod.Value == 'Direct' and calculateMoveVector(Vector3.new(a + d, 0, w + s)) or entitylib.character.Humanoid.MoveDirection, dt)
+						Functions[FloatMode.Value](dt)
+					else
+						YLevel = nil
+						OldYLevel = nil
+					end
+				end))
+
+				w, s, a, d = inputService:IsKeyDown(Enum.KeyCode.W) and -1 or 0, inputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0, inputService:IsKeyDown(Enum.KeyCode.A) and -1 or 0, inputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0
+				up, down = 0, 0
+				for _, v in {'InputBegan', 'InputEnded'} do
+					Fly:Clean(inputService[v]:Connect(function(input)
+						if not inputService:GetFocusedTextBox() then
+							if input.KeyCode == Enum.KeyCode.W then
+								w = v == 'InputBegan' and -1 or 0
+							elseif input.KeyCode == Enum.KeyCode.S then
+								s = v == 'InputBegan' and 1 or 0
+							elseif input.KeyCode == Enum.KeyCode.A then
+								a = v == 'InputBegan' and -1 or 0
+							elseif input.KeyCode == Enum.KeyCode.D then
+								d = v == 'InputBegan' and 1 or 0
+							end
+						end
+					end))
+				end
+
+				Fly:Clean(UpKey.Triggered:Connect(function(isDown)
+					up = isDown and 1 or 0
+				end))
+
+				Fly:Clean(DownKey.Triggered:Connect(function(isDown)
+					down = isDown and -1 or 0
+				end))
+
+				if inputService.TouchEnabled then
+					pcall(function()
+						local jumpButton = lplr.PlayerGui.TouchGui.TouchControlFrame.JumpButton
+						Fly:Clean(jumpButton:GetPropertyChangedSignal('ImageRectOffset'):Connect(function()
+							up = jumpButton.ImageRectOffset.X == 146 and 1 or 0
+						end))
+					end)
+				end
+			else
+				YLevel, OldYLevel = nil, nil
+				if entitylib.isAlive then
+					if PlatformStanding.Enabled then
+						entitylib.character.Humanoid.PlatformStand = false
+					end
+
+					if Options.WalkSpeed then
+						entitylib.character.Humanoid.WalkSpeed = Options.WalkSpeed
+					end
+				end
+
+				Options.WalkSpeed = nil
+			end
+		end,
+		ExtraText = function()
+			return Mode.Value
+		end,
+		Tooltip = 'Makes you go zoom.'
+	})
+	Mode = Fly:CreateDropdown({
+		Name = 'Speed Mode',
+		List = SpeedMethodList,
+		Function = function(val)
+			WallCheck.Object.Visible = FloatMode.Value == 'CFrame' or FloatMode.Value == 'TP' or val == 'CFrame' or val == 'TP'
+			Options.TPFrequency.Object.Visible = val == 'TP'
+			Options.PulseLength.Object.Visible = val == 'Pulse'
+			Options.PulseDelay.Object.Visible = val == 'Pulse'
+			if Fly.Enabled then
+				Fly:Toggle()
+				Fly:Toggle()
+			end
+		end,
+		Tooltip = 'Velocity - Uses smooth physics based movement\nImpulse - Same as velocity while using forces instead\nCFrame - Directly adjusts the position of the root\nTP - Large teleports within intervals\nPulse - Controllable bursts of speed\nWalkSpeed - The classic mode of speed, usually detected on most games.'
+	})
+	FloatMode = Fly:CreateDropdown({
+		Name = 'Float Mode',
+		List = {'Velocity', 'Impulse', 'CFrame', 'Bounce', 'Floor', 'Jump', 'TP'},
+		Function = function(val)
+			WallCheck.Object.Visible = Mode.Value == 'CFrame' or Mode.Value == 'TP' or val == 'CFrame' or val == 'TP'
+			BounceLength.Object.Visible = val == 'Bounce'
+			BounceDelay.Object.Visible = val == 'Bounce'
+			VerticalValue.Object.Visible = val ~= 'Floor'
+			FloatTPGround.Object.Visible = val == 'TP'
+			FloatTPAir.Object.Visible = val == 'TP'
+
+			if Platform then
+				Platform:Destroy()
+				Platform = nil
+			end
+
+			if val == 'Floor' then
+				Platform = Instance.new('Part')
+				Platform.CanQuery = false
+				Platform.Anchored = true
+				Platform.Size = Vector3.one
+				Platform.Transparency = 1
+				Platform.Parent = Fly.Enabled and gameCamera or nil
+			end
+		end,
+		Tooltip = 'Velocity - Uses smooth physics based movement\nImpulse - Same as velocity while using forces instead\nCFrame - Directly adjusts the position of the root\nTP - Teleports you to the ground within intervals\nFloor - Spawns a part under you\nJump - Presses space after going below a certain Y Level\nBounce - Vertical bouncing motion'
+	})
+	local states = {'None'}
+	for _, v in Enum.HumanoidStateType:GetEnumItems() do
+		if v.Name ~= 'Dead' and v.Name ~= 'None' then
+			table.insert(states, v.Name)
+		end
+	end
+	State = Fly:CreateDropdown({
+		Name = 'Humanoid State',
+		List = states
+	})
+	MoveMethod = Fly:CreateDropdown({
+		Name = 'Move Mode',
+		List = {'MoveDirection', 'Direct'},
+		Tooltip = 'MoveDirection - Uses the games input vector for movement\nDirect - Directly calculate our own input vector'
+	})
+	UpKey = Fly:CreateBind({
+		Name = 'Up Key',
+		Default = {'Space'},
+		Hold = true,
+		Tooltip = 'Keybind to fly upwards'
+	})
+	DownKey = Fly:CreateBind({
+		Name = 'Down Key',
+		Default = {'LeftControl'},
+		Hold = true,
+		Tooltip = 'Keybind to fly downwards'
+	})
+	Options.Value = Fly:CreateSlider({
+		Name = 'Speed',
+		Min = 1,
+		Max = 34,
+		Default = 34,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+	VerticalValue = Fly:CreateSlider({
+		Name = 'Vertical Speed',
+		Min = 1,
+		Max = 150,
+		Default = 50,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+	Options.TPFrequency = Fly:CreateSlider({
+		Name = 'TP Frequency',
+		Min = 0,
+		Max = 1,
+		Decimal = 100,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	Options.PulseLength = Fly:CreateSlider({
+		Name = 'Pulse Length',
+		Min = 0,
+		Max = 1,
+		Decimal = 100,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	Options.PulseDelay = Fly:CreateSlider({
+		Name = 'Pulse Delay',
+		Min = 0,
+		Max = 1,
+		Decimal = 100,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	BounceLength = Fly:CreateSlider({
+		Name = 'Bounce Length',
+		Min = 0,
+		Max = 30,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+	BounceDelay = Fly:CreateSlider({
+		Name = 'Bounce Delay',
+		Min = 0,
+		Max = 1,
+		Decimal = 100,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	FloatTPGround = Fly:CreateSlider({
+		Name = 'Ground',
+		Min = 0,
+		Max = 1,
+		Decimal = 10,
+		Default = 0.1,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	FloatTPAir = Fly:CreateSlider({
+		Name = 'Air',
+		Min = 0,
+		Max = 5,
+		Decimal = 10,
+		Default = 2,
+		Darker = true,
+		Visible = false,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	WallCheck = Fly:CreateToggle({
+		Name = 'Wall Check',
+		Default = true,
+		Darker = true,
+		Visible = false
+	})
+	Options.WallCheck = WallCheck
+	PlatformStanding = Fly:CreateToggle({
+		Name = 'PlatformStand',
+		Function = function(callback)
+			if Fly.Enabled then
+				entitylib.character.Humanoid.PlatformStand = callback
+			end
+		end,
+		Tooltip = 'Forces the character to look infront of the camera'
+	})
+	CustomProperties = Fly:CreateToggle({
+		Name = 'Custom Properties',
+		Function = function()
+			if Fly.Enabled then
+				Fly:Toggle()
+				Fly:Toggle()
+			end
+		end,
+		Default = true
+	})
+end)
+
+
+run(function()
+	local HitBoxes
+	local Expand
+	local old
+	
+	HitBoxes = vape.Categories.Blatant:CreateModule({
+		Name = 'HitBoxes',
+		Function = function(callback)
+			if callback then
+				old = hookfunction(debug.getupvalue(sg.Flight.cast, 2), function(...)
+					local args = table.pack(...)
+					args[3] += Expand.Value
+					return old(unpack(args, 1, args.n))
+				end)
+			else
+				if old then
+					restorefunction(debug.getupvalue(sg.Flight.cast, 2))
+					old = nil
+				end
+			end
+		end,
+		Tooltip = 'Expand hitboxes with projectiles.'
+	})
+	Expand = HitBoxes:CreateSlider({
+		Name = 'Expand amount',
+		Min = 0,
+		Max = 2,
+		Default = 2,
+		Decimal = 10,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+end)
+
 
 run(function()
 	local Killaura
@@ -1351,6 +1876,137 @@ run(function()
 	})
 	
 end)
+
+run(function()
+	local Mode
+	local Value
+	local Bypass
+	
+	LongJump = vape.Categories.Blatant:CreateModule({
+		Name = 'LongJump',
+		Function = function(callback)
+			if callback then
+				if Bypass.Enabled then
+					if not sg.Slide.start() then
+						LongJump:Toggle()
+						notif('LongJump', 'Unable to slide', 3, 'warning')
+						return
+					end
+				end
+	
+				local enableTime = os.clock() + 0.5
+				LongJump:Clean(runService.PreSimulation:Connect(function(dt)
+					if entitylib.isAlive then
+						local hum = entitylib.character.Humanoid
+						local root = entitylib.character.RootPart
+	
+						if enableTime < os.clock() then
+							if LongJump.Enabled then
+								LongJump:Toggle()
+							end
+						elseif hum.FloorMaterial ~= Enum.Material.Air then
+							hum:ChangeState(Enum.HumanoidStateType.Jumping)
+						end
+	
+						local dir = hum.MoveDirection * Value.Value
+						root.AssemblyLinearVelocity = dir + Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
+					end
+				end))
+			end
+		end,
+		ExtraText = function()
+			return 'SurvivalGames'
+		end,
+		Tooltip = 'Lets you jump farther.'
+	})
+	Value = LongJump:CreateSlider({
+		Name = 'Speed',
+		Min = 1,
+		Max = 150,
+		Default = 50,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+	Bypass = LongJump:CreateToggle({
+		Name = 'Bypass',
+		Default = true,
+		Tooltip = 'Use sliding mechanics to bypass the anticheat.'
+	})
+end)
+
+
+run(function()
+	local NoFall
+	
+	NoFall = vape.Categories.Blatant:CreateModule({
+		Name = 'NoFall',
+		Function = function(callback)
+			if callback then
+				NoFall:Clean(runService.Heartbeat:Connect(function()
+					if entitylib.isAlive then
+						local velo = entitylib.character.RootPart.AssemblyLinearVelocity
+						entitylib.character.RootPart.AssemblyLinearVelocity = Vector3.new(velo.X, math.max(velo.Y, -80), velo.Z)
+					end
+				end))
+			end
+		end,
+		Tooltip = 'Prevents taking fall damage.'
+	})
+end)
+
+
+run(function()
+	local NoSlowdown
+	
+	local function LocalAdded(entity)
+		NoSlowdown:Clean(entity.Humanoid:GetPropertyChangedSignal('WalkSpeed'):Connect(function()
+			entity.Humanoid.WalkSpeed = math.max(lplr.Character:GetAttribute('Sprinting') and 16 * 1.4 or 16, entity.Humanoid.WalkSpeed)
+		end))
+	
+		entity.Humanoid.WalkSpeed = math.max(lplr.Character:GetAttribute('Sprinting') and 16 * 1.4 or 16, entity.Humanoid.WalkSpeed)
+	end
+	
+	NoSlowdown = vape.Categories.Blatant:CreateModule({
+		Name = 'NoSlowdown',
+		Function = function(callback)
+			if callback then
+				NoSlowdown:Clean(entitylib.Events.LocalAdded:Connect(LocalAdded))
+				if entitylib.isAlive then
+					task.spawn(LocalAdded, entitylib.character)
+				end
+			end
+		end,
+		Tooltip = 'Prevent slowdown from using items.'
+	})
+end)
+
+
+run(function()
+	local NoSpread
+	local old
+	
+	NoSpread = vape.Categories.Blatant:CreateModule({
+		Name = 'NoSpread',
+		Function = function(callback)
+			if callback then
+				old = hookfunction(sg.Projectile.spread, function(...)
+					local args = table.pack(...)
+					args[4] = 0
+					return old(unpack(args, 1, args.n))
+				end)
+			else
+				if old then
+					restorefunction(sg.Projectile.spread)
+					old = nil
+				end
+			end
+		end,
+		Tooltip = 'lol'
+	})
+	
+end)
+
 
 run(function()
 	local ProjectileAura
@@ -2384,6 +3040,411 @@ run(function()
 end)
 
 run(function()
+	local Speed
+	local Options
+	local AutoJump
+	local AutoJumpCustom
+	local AutoJumpValue
+	
+	Speed = vape.Categories.Blatant:CreateModule({
+		Name = 'Speed',
+		Function = function(callback)
+			frictionTable.Speed = callback or nil
+			updateVelocity()
+			if callback then
+				Speed:Clean(runService.PreSimulation:Connect(function(dt)
+					if entitylib.isAlive and not Fly.Enabled and not LongJump.Enabled then
+						local state = entitylib.character.Humanoid:GetState()
+						if state == Enum.HumanoidStateType.Climbing then return end
+	
+						SpeedMethods.Velocity(Options, entitylib.character.Humanoid.MoveDirection, dt)
+						if AutoJump.Enabled and entitylib.character.Humanoid.FloorMaterial ~= Enum.Material.Air and movevec ~= Vector3.zero then
+							if AutoJumpCustom.Enabled then
+								local velocity = entitylib.character.RootPart.Velocity * Vector3.new(1, 0, 1)
+								entitylib.character.RootPart.Velocity = Vector3.new(velocity.X, AutoJumpValue.Value, velocity.Z)
+							else
+								entitylib.character.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+							end
+						end
+					end
+				end))
+			end
+		end,
+		ExtraText = function()
+			return 'SurvivalGames'
+		end,
+		Tooltip = 'Increases your movement with various methods.'
+	})
+	Options = {
+		Value = Speed:CreateSlider({
+			Name = 'Speed',
+			Min = 1,
+			Max = 34,
+			Default = 34,
+			Suffix = function(val)
+				return val == 1 and 'stud' or 'studs'
+			end
+		})
+	}
+	AutoJump = Speed:CreateToggle({
+		Name = 'AutoJump',
+		Function = function(callback)
+			AutoJumpCustom.Object.Visible = callback
+		end
+	})
+	AutoJumpCustom = Speed:CreateToggle({
+		Name = 'Custom Jump',
+		Function = function(callback)
+			AutoJumpValue.Object.Visible = callback
+		end,
+		Tooltip = 'Allows you to adjust the jump power',
+		Darker = true,
+		Visible = false
+	})
+	AutoJumpValue = Speed:CreateSlider({
+		Name = 'Jump Power',
+		Min = 1,
+		Max = 50,
+		Default = 30,
+		Darker = true,
+		Visible = false
+	})
+end)
+
+
+run(function()
+	local ChestESP
+	local FillColor
+	local OutlineColor
+	local FillTransparency
+	local OutlineTransparency
+	local Walls
+	local Reference = {}
+	local Folder = Instance.new('Folder')
+	Folder.Parent = vape.holder
+	local Frame
+	
+	local function Added(obj)
+		if vape.ThreadFix then
+			setthreadidentity(8)
+		end
+	
+		if obj:GetAttribute('ChestState') == 'empty' then
+			return
+		end
+	
+		local box = Instance.new('BoxHandleAdornment')
+		box.AlwaysOnTop = Walls.Enabled
+		box.Adornee = obj
+		box.Size = Vector3.new(4.2, 3, 3)
+		box.ZIndex = 0
+		box.Transparency = FillTransparency.Value
+		box.Color3 = Color3.fromHSV(FillColor.Hue, FillColor.Sat, FillColor.Value)
+		box.Parent = Folder
+	
+		ChestESP:Clean(obj:GetAttributeChangedSignal('ChestState'):Connect(function()
+			if obj:GetAttribute('ChestState') == 'empty' then
+				box:Destroy()
+				Reference[obj] = nil
+			end
+		end))
+	
+		Reference[obj] = box
+	end
+	
+	local function Removed(obj)
+		if Reference[obj] then
+			if vape.ThreadFix then
+				setthreadidentity(8)
+			end
+	
+			Reference[obj]:Destroy()
+			Reference[obj] = nil
+		end
+	end
+	
+	ChestESP = vape.Categories.Render:CreateModule({
+		Name = 'ChestESP',
+		Function = function(callback)
+			if callback then
+				ChestESP:Clean(collectionService:GetInstanceAddedSignal('Chest'):Connect(Added))
+				ChestESP:Clean(collectionService:GetInstanceRemovedSignal('Chest'):Connect(Removed))
+	
+				for _, obj in collectionService:GetTagged('Chest') do
+					task.spawn(Added, obj)
+				end
+			else
+				Folder:ClearAllChildren()
+				table.clear(Reference)
+			end
+		end,
+		Tooltip = 'Render traps through walls'
+	})
+	FillColor = ChestESP:CreateColorSlider({
+		Name = 'Color',
+		Function = function(hue, sat, val)
+			for _, entry in Reference do
+				local color = Color3.fromHSV(hue, sat, val)
+				entry.Color3 = color
+			end
+		end
+	})
+	FillTransparency = ChestESP:CreateSlider({
+		Name = 'Transparency',
+		Min = 0,
+		Max = 1,
+		Default = 0.5,
+		Function = function(val)
+			for _, entry in Reference do
+				entry.Transparency = val
+			end
+		end,
+		Decimal = 10
+	})
+	Walls = ChestESP:CreateToggle({
+		Name = 'Render Walls',
+		Function = function(callback)
+			for _, entry in Reference do
+				entry.AlwaysOnTop = callback
+			end
+		end,
+		Default = true
+	})
+end)
+
+
+run(function()
+	local TrapESP
+	local FillColor
+	local OutlineColor
+	local FillTransparency
+	local OutlineTransparency
+	local Walls
+	local Reference = {}
+	local Folder = Instance.new('Folder')
+	Folder.Parent = vape.holder
+	local Frame
+	
+	local function Added(obj)
+		if vape.ThreadFix then
+			setthreadidentity(8)
+		end
+	
+		if lplr.Character and obj:GetAttribute('Team') == lplr.Character:GetAttribute('Team') then
+			return
+		end
+	
+		local box = Instance.new('BoxHandleAdornment')
+		box.AlwaysOnTop = Walls.Enabled
+		box.Adornee = obj
+		box.Size = Vector3.new(3, 1, 3)
+		box.ZIndex = 0
+		box.Transparency = FillTransparency.Value
+		box.Color3 = Color3.fromHSV(FillColor.Hue, FillColor.Sat, FillColor.Value)
+		box.Parent = Folder
+		Reference[obj] = box
+	end
+	
+	local function Removed(obj)
+		if Reference[obj] then
+			if vape.ThreadFix then
+				setthreadidentity(8)
+			end
+	
+			Reference[obj]:Destroy()
+			Reference[obj] = nil
+		end
+	end
+	
+	TrapESP = vape.Categories.Render:CreateModule({
+		Name = 'TrapESP',
+		Function = function(callback)
+			if callback then
+				TrapESP:Clean(collectionService:GetInstanceAddedSignal('BearTrap'):Connect(Added))
+				TrapESP:Clean(collectionService:GetInstanceRemovedSignal('BearTrap'):Connect(Removed))
+	
+				for _, obj in collectionService:GetTagged('BearTrap') do
+					task.spawn(Added, obj)
+				end
+			else
+				Folder:ClearAllChildren()
+				table.clear(Reference)
+			end
+		end,
+		Tooltip = 'Render traps through walls'
+	})
+	FillColor = TrapESP:CreateColorSlider({
+		Name = 'Color',
+		Function = function(hue, sat, val)
+			for _, entry in Reference do
+				local color = Color3.fromHSV(hue, sat, val)
+				entry.Color3 = color
+			end
+		end
+	})
+	FillTransparency = TrapESP:CreateSlider({
+		Name = 'Transparency',
+		Min = 0,
+		Max = 1,
+		Default = 0.5,
+		Function = function(val)
+			for _, entry in Reference do
+				entry.Transparency = val
+			end
+		end,
+		Decimal = 10
+	})
+	Walls = TrapESP:CreateToggle({
+		Name = 'Render Walls',
+		Function = function(callback)
+			for _, entry in Reference do
+				entry.AlwaysOnTop = callback
+			end
+		end,
+		Default = true
+	})
+end)
+
+
+run(function()
+	local AutoQueue
+	local Delay
+	local Notification
+	
+	local function Requeue()
+		AutoQueue:Clean(task.delay(Delay.Value, function()
+			sg.Again.join()
+		end))
+	
+		if Notification.Enabled and Delay.Value > 0 then
+			notif('AutoQueue', 'Playing again in '..string.format('%.1f', Delay.Value)..' seconds!', Delay.Value)
+		end
+	end
+	
+	AutoQueue = vape.Categories.Utility:CreateModule({
+		Name = 'AutoQueue',
+		Function = function(callback)
+			if callback then
+				AutoQueue:Clean(sg.MatchController.Result:Connect(Requeue))
+				AutoQueue:Clean(sg.DeathScreen.Changed:Connect(function()
+					if sg.DeathScreen.showing() then
+						Requeue()
+					end
+				end))
+			end
+		end,
+		Tooltip = 'Automatically requeue after the match ends.'
+	})
+	Delay = AutoQueue:CreateSlider({
+		Name = 'Delay',
+		Min = 0,
+		Max = 2,
+		Default = 1,
+		Decimal = 10,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	Notification = AutoQueue:CreateToggle({
+		Name = 'Notification',
+		Default = true
+	})
+end)
+
+
+run(function()
+	local AutoToxic
+	local GG
+	local Toggles, Lists, Cloned, Presets = {}, {}, {}, {}
+	
+	local function sendMessage(name, obj, default)
+		local message = default
+		if #Lists[name].ListEnabled > 0 then
+			if #Cloned[name] <= 0 then
+				Cloned[name] = table.clone(Lists[name].ListEnabled)
+			end
+	
+			local entry = Random.new():NextInteger(1, #Cloned[name])
+			message = Cloned[name][entry]
+			table.remove(Cloned[name], entry)
+		end
+	
+		if not message then return end
+	
+		message = message and message:gsub('<obj>', obj or '') or ''
+		if textChatService:CanUserChatAsync(lplr.UserId) then
+			textChatService.ChatInputBarConfiguration.TargetTextChannel:SendAsync(message)
+		else
+			textChatService.ChatInputBarConfiguration.TargetTextChannel:SendPresetAsync(Presets[message] or Presets['So close'])
+		end
+	end
+	
+	AutoToxic = vape.Categories.Utility:CreateModule({
+		Name = 'AutoToxic',
+		Function = function(callback)
+			if callback then
+				AutoToxic:Clean(vapeEvents.MatchEnded.Event:Connect(function(won)
+					if GG.Enabled then
+						if textChatService:CanUserChatAsync(lplr.UserId) then
+							textChatService.ChatInputBarConfiguration.TargetTextChannel:SendAsync('gg')
+						else
+							textChatService.ChatInputBarConfiguration.TargetTextChannel:SendPresetAsync(Presets['Good game'])
+						end
+					end
+	
+					if won then
+						if Toggles.Win.Enabled then
+							sendMessage('Win', nil, 'yall garbage')
+						end
+					end
+				end))
+	
+				AutoToxic:Clean(vapeEvents.Lightning.Event:Connect(function(plr)
+					if Toggles.Lightning.Enabled then
+						sendMessage('Lightning', plr and (plr.DisplayName or plr.Name) or 'None', 'imagine paying 9 robux on AI slop <obj>')
+					end
+				end))
+			end
+		end,
+		Tooltip = 'Says a message after a certain action'
+	})
+	GG = AutoToxic:CreateToggle({
+		Name = 'AutoGG',
+		Default = true
+	})
+	for _, v in {'Win', 'Lightning'} do
+		Cloned[v] = {}
+		Toggles[v] = AutoToxic:CreateToggle({
+			Name = v..' ',
+			Function = function(callback)
+				if Lists[v] then
+					Lists[v].Object.Visible = callback
+				end
+			end
+		})
+		Lists[v] = AutoToxic:CreateTextList({
+			Name = v,
+			Darker = true,
+			Visible = false,
+			Function = function()
+				table.clear(Cloned[v])
+			end
+		})
+	end
+	
+	pcall(function()
+		for _, group in textChatService:GetPresetsAsync().categoryGroups do
+			for _, category in group.categories do
+				for _, message in category.contents do
+					Presets[message.text] = message.presetId
+				end
+			end
+		end
+	end)
+end)
+
+
+run(function()
 	local AutoChest
 	local Mode
 	local Range
@@ -2600,3 +3661,70 @@ run(function()
 	})
 	
 end)
+
+run(function()
+	local FastLoot
+	local old
+	
+	FastLoot = vape.Categories.Inventory:CreateModule({
+		Name = 'FastLoot',
+		Function = function(callback)
+			if callback then
+				old = hookfunction(sg.Playback.new, function(...)
+					local callback = select(4, ...)
+					local chest = debug.getstack(2, 1)
+					local take = debug.getupvalue(2, 13)
+					local holder = debug.getupvalue(2, 14)
+					local check1, check2 = debug.getupvalue(callback, 1), debug.getupvalue(callback, 2)
+	
+					task.delay(math.max(0, (chest.startsAt + sg.Reveal.serverMinSeconds(chest.cards)) - workspace:GetServerTimeNow()), function()
+						callback()
+	
+						if check1 == check2 then
+							take(check2, 0)
+							holder.close()
+						end
+					end)
+	
+					return old(...)
+				end)
+			else
+				if old then
+					restorefunction(sg.Playback.new)
+					old = nil
+				end
+			end
+		end,
+		Tooltip = 'Allow you to fast loot chests.'
+	})
+end)
+
+
+run(function()
+	local InvCleaner
+	local List
+	
+	InvCleaner = vape.Categories.Inventory:CreateModule({
+		Name = 'InvCleaner',
+		Function = function(callback)
+			if callback then
+				repeat
+					local invState = debug.getupvalue(sg.InventoryController.drop, 1)
+					if invState then
+						for index, item in invState.hotbar do
+							if item and table.find(List.ListEnabled, item.item) then
+								sg.InventoryController.drop(index)
+							end
+						end
+					end
+	
+					task.wait(0.05)
+				until not InvCleaner.Enabled
+			end
+		end,
+		Tooltip = 'Clean out unwanted items from your inventory.'
+	})
+	List = InvCleaner:CreateTextList({
+		Name = 'Blacklist',
+		Default = {'blowgun', 'snowball', 'mine', 'hide_bush', 'bear_trap'}
+	})
