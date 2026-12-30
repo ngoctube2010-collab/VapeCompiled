@@ -459,207 +459,6 @@ function ls.getReloadRemote()
 	return Pistol1911 and Pistol1911:FindFirstChild('ReloadRequest')
 end
 
-local activeHoldInputs = {}
-local activeMouseHold = false
-local actionLabels = {
-	['USE'] = true,
-	['THROW'] = true,
-	['PATCH UP'] = true,
-	['SET IT DOWN'] = true,
-	['CALL'] = true
-}
-
-local function getFireButtons()
-	local pgui = lplr:FindFirstChild('PlayerGui')
-	local cluster = pgui and pgui:FindFirstChild('TouchCluster')
-	if not cluster then return {} end
-
-	local btns = {}
-	for _, name in {'Fire', 'FireL'} do
-		local btn = cluster:FindFirstChild(name)
-		if btn and btn:IsA('GuiObject') and btn.Visible then
-			local lbl = btn:FindFirstChild('Label')
-			local txt = lbl and lbl:IsA('TextLabel') and lbl.Text or ''
-			if not actionLabels[txt] then
-				table.insert(btns, btn)
-			end
-		end
-	end
-	return btns
-end
-
-local function releaseButtonHold(btn)
-	local fakeInput = activeHoldInputs[btn]
-	if not fakeInput then
-		return false
-	end
-	activeHoldInputs[btn] = nil
-	fakeInput.UserInputState = Enum.UserInputState.End
-	if not getconnections then
-		return false
-	end
-
-	local ok, conns = pcall(getconnections, inputService.InputEnded)
-	if not ok or type(conns) ~= 'table' then
-		return false
-	end
-
-	local fired = false
-	for _, conn in conns do
-		if conn.Enabled ~= false and conn.Function then
-			local match = true
-			if debug and debug.getupvalues then
-				local uOk, ups = pcall(debug.getupvalues, conn.Function)
-				if uOk and type(ups) == 'table' then
-					match = false
-					for _, val in ups do
-						if val == btn then
-							match = true
-							break
-						end
-					end
-				end
-			end
-			if match then
-				fired = true
-				pcall(conn.Function, fakeInput)
-			end
-		end
-	end
-	return fired
-end
-
-local function pressButtonHold(btn)
-	if activeHoldInputs[btn] then
-		if btn:GetAttribute('Pressed') == true then
-			return true
-		end
-		releaseButtonHold(btn)
-	end
-
-	if not getconnections then
-		return false
-	end
-
-	local ok, conns = pcall(getconnections, btn.InputBegan)
-	if not ok or type(conns) ~= 'table' or #conns == 0 then
-		return false
-	end
-
-	local fakeInput = {
-		UserInputType = Enum.UserInputType.MouseButton1,
-		UserInputState = Enum.UserInputState.Begin,
-		Position = Vector3.zero,
-		Delta = Vector3.zero
-	}
-	local fired = false
-	for _, conn in conns do
-		if conn.Enabled ~= false and conn.Function then
-			fired = true
-			pcall(conn.Function, fakeInput)
-		end
-	end
-	if fired then
-		activeHoldInputs[btn] = fakeInput
-	end
-	return fired
-end
-
-function ls.setFiring(holding, tool)
-	if holding then
-		local usedTouch = false
-		for _, btn in getFireButtons() do
-			if pressButtonHold(btn) then
-				usedTouch = true
-			end
-		end
-		if usedTouch then
-			return true
-		end
-
-		if not inputService.TouchEnabled and mouse1press and (isrbxactive or iswindowactive) and (isrbxactive or iswindowactive)() then
-			if not activeMouseHold then
-				activeMouseHold = true
-				pcall(mouse1press)
-			end
-			return true
-		end
-
-		return false
-	else
-		for btn in table.clone(activeHoldInputs) do
-			releaseButtonHold(btn)
-		end
-		if activeMouseHold then
-			activeMouseHold = false
-			if mouse1release then
-				pcall(mouse1release)
-			end
-		end
-		if tool then
-			pcall(tool.Deactivate, tool)
-		end
-		return true
-	end
-end
-
-function ls.fireOnce(tool)
-	ls.setFiring(false, tool)
-
-	local usedTouch = false
-	for _, btn in getFireButtons() do
-		if pressButtonHold(btn) then
-			usedTouch = true
-		end
-	end
-
-	if usedTouch then
-		task.delay(0.03, function()
-			for btn in table.clone(activeHoldInputs) do
-				releaseButtonHold(btn)
-			end
-		end)
-		return true
-	end
-
-	if tool then
-		pcall(function()
-			tool:Deactivate()
-			tool:Activate()
-		end)
-		task.delay(0.03, function()
-			pcall(tool.Deactivate, tool)
-		end)
-		return true
-	end
-
-	return false
-end
-
-function ls.fireAuto(tool, minDelay)
-	if not tool then
-		ls.setFiring(false)
-		return minDelay or 0.05
-	end
-
-	local stats = ls.getGunStats(tool)
-	local interval = (stats and tonumber(stats.FireInterval)) or 0.1
-	local cooldown = math.max(minDelay or 0, interval)
-
-	if stats and stats.Automatic and (minDelay or 0) <= interval then
-		if ls.setFiring(true, tool) then
-			return 0
-		end
-	end
-
-	ls.fireOnce(tool)
-	return cooldown
-end
-
-vape:Clean(function()
-	ls.setFiring(false)
-end)
-
 run(function()
 	entitylib.targetCheck = function(entity)
 		if entity.Player then
@@ -1211,37 +1010,20 @@ run(function()
 		Function = function(callback)
 			if callback then
 				repeat
-					local char = lplr.Character
-					local hum = char and char:FindFirstChildOfClass('Humanoid')
-					local canShoot = char and hum and hum.Health > 0 and not char:GetAttribute('Knocked') and not char:GetAttribute('OnCot')
-					local tool = canShoot and ls.getGunTool() or nil
-					local ammo = tool and ls.getAmmo(tool)
-					local target = (tool and ammo ~= 0) and getTriggerBotTarget() or nil
-	
-					if target then
-						targetinfo.Targets[target] = os.clock() + 1
-						local stats = ls.getGunStats(tool)
-						local interval = stats and tonumber(stats.FireInterval) or 0.1
-						local cooldown = getShotCooldown(tool)
-						local wantHold = stats and stats.Automatic == true and ShootDelay.Value <= interval
-	
-						if wantHold and ls.setFiring(true, tool) then
-							delayCheck = os.clock() + cooldown
-						elseif delayCheck < os.clock() then
-							ls.fireOnce(tool)
-							delayCheck = os.clock() + cooldown
+					local target = getTriggerBotTarget()
+					if target and delayCheck < os.clock() then
+						local tool = ls.getGunTool()
+						if tool then
+							tool:Activate()
+							targetinfo.Targets[target] = os.clock() + 1
+							delayCheck = os.clock() + getShotCooldown(tool)
 						end
-					else
-						ls.setFiring(false, tool)
 					end
 					task.wait()
 				until not TriggerBot.Enabled
-				ls.setFiring(false)
-			else
-				ls.setFiring(false)
 			end
 		end,
-		Tooltip = 'Automatically fires semi & automatic guns when an enemy enters your crosshair'
+		Tooltip = 'Automatically activates your gun when an enemy enters your crosshair'
 	})
 	RespectFireRate = TriggerBot:CreateToggle({
 		Name = 'Respect Fire Rate',

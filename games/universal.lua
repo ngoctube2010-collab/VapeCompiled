@@ -1790,9 +1790,6 @@ run(function()
 				if DebugDot then DebugDot.Visible = false end
 				if DebugText then DebugText.Visible = false end
 				table.clear(lastDebugInfo)
-				if shared.vapeLootScoot and shared.vapeLootScoot.setFiring then
-					shared.vapeLootScoot.setFiring(false)
-				end
 			end
 
 			repeat
@@ -1900,18 +1897,6 @@ run(function()
 								clickDelay = os.clock() + math.max(AutoFireShootDelay.Value, weaponDelay)
 							end
 						end
-					elseif shared.vapeLootScoot and shared.vapeLootScoot.fireAuto then
-						local ls = shared.vapeLootScoot
-						local canShoot = char and not char:GetAttribute('Knocked') and not char:GetAttribute('OnCot')
-						local lsTool = canShoot and ls.getGunTool() or nil
-						local ammo = lsTool and ls.getAmmo(lsTool)
-						if entity and lsTool and ammo ~= 0 then
-							if clickDelay < os.clock() then
-								clickDelay = os.clock() + ls.fireAuto(lsTool, AutoFireShootDelay.Value)
-							end
-						else
-							ls.setFiring(false, lsTool)
-						end
 					elseif entity and tool and clickDelay < os.clock() then
 						tool:Activate()
 						clickDelay = os.clock() + AutoFireShootDelay.Value
@@ -1920,9 +1905,6 @@ run(function()
 
 				task.wait()
 			until not SilentAim.Enabled
-			if shared.vapeLootScoot and shared.vapeLootScoot.setFiring then
-				shared.vapeLootScoot.setFiring(false)
-			end
 		end,
 		ExtraText = function()
 			return Method.Value:gsub('FindPartOnRay', '')
