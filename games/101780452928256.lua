@@ -10,9 +10,7 @@ local replicatedStorage = cloneref(game:GetService('ReplicatedStorage'))
 local runService = cloneref(game:GetService('RunService'))
 local inputService = cloneref(game:GetService('UserInputService'))
 local collectionService = cloneref(game:GetService('CollectionService'))
-local guiService = cloneref(game:GetService('GuiService'))
 local proximityPromptService = cloneref(game:GetService('ProximityPromptService'))
-local virtualInputManager = cloneref(game:GetService('VirtualInputManager'))
 
 local gameCamera = workspace.CurrentCamera
 local lplr = playersService.LocalPlayer
@@ -23,6 +21,38 @@ local targetinfo = vape.Libraries.targetinfo
 
 local ls = {}
 shared.vapeLootScoot = ls
+
+ls.tierOrder = {
+	Common = 1,
+	Uncommon = 2,
+	Rare = 3,
+	Epic = 4,
+	Legendary = 5,
+	Exclusive = 6,
+	Contraband = 7
+}
+
+ls.minTierMap = {
+	['All'] = 1,
+	['Uncommon+'] = 2,
+	['Rare+'] = 3,
+	['Epic+'] = 4,
+	['Legendary+'] = 5,
+	['Exclusive+'] = 6,
+	['Contraband'] = 7
+}
+
+ls.tierColors = {
+	Common = Color3.fromRGB(220, 220, 220),
+	Uncommon = Color3.fromRGB(115, 220, 115),
+	Rare = Color3.fromRGB(90, 165, 255),
+	Epic = Color3.fromRGB(185, 100, 255),
+	Legendary = Color3.fromRGB(255, 185, 60),
+	Exclusive = Color3.fromRGB(255, 95, 160),
+	Contraband = Color3.fromRGB(255, 65, 65),
+	Gun = Color3.fromRGB(255, 225, 110),
+	Tape = Color3.fromRGB(120, 240, 255)
+}
 
 local Pistol1911 = replicatedStorage:WaitForChild('Pistol1911', 10) or replicatedStorage:FindFirstChild('Pistol1911')
 
@@ -142,23 +172,79 @@ function ls.passesThrough(part)
 	return false
 end
 
-function ls.tapButton(name)
-	local pgui = lplr:FindFirstChild('PlayerGui')
-	local cluster = pgui and pgui:FindFirstChild('TouchCluster')
-	local btn = cluster and cluster:FindFirstChild(name)
-	if not (btn and btn:IsA('GuiObject') and btn.Visible) then
-		return false
+function ls.getLootMeta(inst, kind)
+	if kind == 'GunDrop' or kind == 'ShopDrop' then
+		local name = inst:GetAttribute('GunId') or inst:GetAttribute('DisplayName') or inst.Name
+		return {
+			name = tostring(name),
+			tier = 'Legendary',
+			rank = 5,
+			color = ls.tierColors.Gun,
+			mutated = false,
+			value = 0,
+			kind = kind
+		}
+	elseif kind == 'LoreTape' then
+		local name = inst:GetAttribute('DisplayName') or inst.Name
+		return {
+			name = tostring(name),
+			tier = 'Legendary',
+			rank = 5,
+			color = ls.tierColors.Tape,
+			mutated = false,
+			value = 0,
+			kind = kind
+		}
 	end
 
-	local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2 + guiService:GetGuiInset()
-	if inputService.TouchEnabled then
-		virtualInputManager:SendTouchEvent(0, 0, pos.X, pos.Y)
-		virtualInputManager:SendTouchEvent(0, 2, pos.X, pos.Y)
-	else
-		virtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, pgui, 0)
-		virtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, pgui, 0)
+	local catalog = ls.LootCatalog
+	local code = inst:GetAttribute('Code')
+	local itemType = inst:GetAttribute('Type') or inst:GetAttribute('ItemType') or inst:GetAttribute('ItemName') or inst.Name
+	local itemEntry
+	if catalog and catalog.ITEMS then
+		if code and catalog.ITEMS[code] then
+			itemEntry = catalog.ITEMS[code]
+		elseif itemType and catalog.code then
+			local resolved = catalog.code(itemType)
+			if resolved then
+				code = resolved
+				itemEntry = catalog.ITEMS[resolved]
+			end
+		end
 	end
-	return true
+
+	local tier = inst:GetAttribute('Tier') or inst:GetAttribute('Rarity') or (itemEntry and itemEntry[2]) or 'Common'
+	local rank = ls.tierOrder[tier] or 1
+	local displayName = inst:GetAttribute('DisplayName') or inst:GetAttribute('ItemName') or (itemEntry and itemEntry[3]) or inst.Name
+
+	local mutRaw = inst:GetAttribute('Mutation') or inst:GetAttribute('MutationId')
+	local mutName = inst:GetAttribute('MutationName')
+	if (type(mutName) ~= 'string' or mutName == '') and mutRaw ~= nil and catalog and catalog.mutationName then
+		mutName = catalog.mutationName(mutRaw)
+	end
+	local mutated = (type(mutName) == 'string' and mutName ~= '' and mutName ~= 'None') or (type(mutRaw) == 'number' and mutRaw > 0)
+	if mutated and type(mutName) == 'string' then
+		displayName = mutName .. ' ' .. tostring(displayName)
+	end
+
+	local value = tonumber(inst:GetAttribute('Value'))
+	if not value and catalog and catalog.value then
+		local size = tonumber(inst:GetAttribute('Size')) or 1
+		local ok, val = pcall(catalog.value, code or tier, tonumber(mutRaw) or 0, size)
+		if ok and type(val) == 'number' then
+			value = val
+		end
+	end
+
+	return {
+		name = tostring(displayName),
+		tier = tier,
+		rank = rank,
+		color = ls.tierColors[tier] or ls.tierColors.Common,
+		mutated = mutated,
+		value = value or 0,
+		kind = kind or 'LootItem'
+	}
 end
 
 function ls.getReloadRemote()
@@ -225,7 +311,6 @@ run(function()
 				remote:FireServer()
 			end)
 		end
-		ls.tapButton('Reload')
 	end
 	
 	AutoReload = vape.Categories.Combat:CreateModule({
@@ -245,7 +330,7 @@ run(function()
 				until not AutoReload.Enabled
 			end
 		end,
-		Tooltip = 'Automatically reloads your gun when magazine is empty or low'
+		Tooltip = 'Automatically fires ReloadRequest when magazine is empty or low'
 	})
 	Threshold = AutoReload:CreateSlider({
 		Name = 'Ammo Threshold',
@@ -258,7 +343,6 @@ end)
 
 run(function()
 	local TriggerBot
-	local Mode
 	local ShootDelay
 	local Distance
 	local RespectFireRate
@@ -319,25 +403,6 @@ run(function()
 		return cooldown
 	end
 	
-	local function fireWeapon()
-		local tool = ls.getGunTool()
-		if not tool then return false end
-	
-		if Mode.Value == 'Activate' then
-			tool:Activate()
-			return true, tool
-		end
-	
-		if inputService.TouchEnabled then
-			if ls.tapButton('Fire') then
-				return true, tool
-			end
-		end
-	
-		tool:Activate()
-		return true, tool
-	end
-	
 	TriggerBot = vape.Categories.Combat:CreateModule({
 		Name = 'TriggerBot',
 		Function = function(callback)
@@ -345,8 +410,9 @@ run(function()
 				repeat
 					local target = getTriggerBotTarget()
 					if target and delayCheck < os.clock() then
-						local fired, tool = fireWeapon()
-						if fired then
+						local tool = ls.getGunTool()
+						if tool then
+							tool:Activate()
 							targetinfo.Targets[target] = os.clock() + 1
 							delayCheck = os.clock() + getShotCooldown(tool)
 						end
@@ -355,11 +421,7 @@ run(function()
 				until not TriggerBot.Enabled
 			end
 		end,
-		Tooltip = 'Automatically fires when a Mutant or Boss enters your crosshair (Mobile & PC)'
-	})
-	Mode = TriggerBot:CreateDropdown({
-		Name = 'Mode',
-		List = {'Auto', 'Activate'}
+		Tooltip = 'Automatically activates your gun when an enemy enters your crosshair'
 	})
 	RespectFireRate = TriggerBot:CreateToggle({
 		Name = 'Respect Fire Rate',
@@ -395,41 +457,12 @@ end)
 run(function()
 	local LootESP
 	local MinTier
+	local AlwaysMutated
 	local ShowGuns
 	local ShowTapes
 	local ShowDistance
 	local MaxDistance
 	local MaxLabels
-	
-	local tierOrder = {
-		Common = 1,
-		Uncommon = 2,
-		Rare = 3,
-		Epic = 4,
-		Legendary = 5,
-		Exclusive = 6,
-		Contraband = 7
-	}
-	
-	local minTierMap = {
-		['All'] = 1,
-		['Uncommon+'] = 2,
-		['Rare+'] = 3,
-		['Epic+'] = 4,
-		['Legendary+'] = 5
-	}
-	
-	local tierColors = {
-		Common = Color3.fromRGB(220, 220, 220),
-		Uncommon = Color3.fromRGB(115, 220, 115),
-		Rare = Color3.fromRGB(90, 165, 255),
-		Epic = Color3.fromRGB(185, 100, 255),
-		Legendary = Color3.fromRGB(255, 185, 60),
-		Exclusive = Color3.fromRGB(255, 95, 160),
-		Contraband = Color3.fromRGB(255, 65, 65),
-		Gun = Color3.fromRGB(255, 225, 110),
-		Tape = Color3.fromRGB(120, 240, 255)
-	}
 	
 	local trackedLoot = {}
 	local labelPool = {}
@@ -449,25 +482,6 @@ run(function()
 			end
 		end
 		return nil
-	end
-	
-	local function getLootMeta(inst, kind)
-		if kind == 'GunDrop' or kind == 'ShopDrop' then
-			local name = inst:GetAttribute('GunId') or inst:GetAttribute('DisplayName') or inst.Name
-			return tostring(name), 5, tierColors.Gun
-		elseif kind == 'LoreTape' then
-			local name = inst:GetAttribute('DisplayName') or inst.Name
-			return tostring(name), 5, tierColors.Tape
-		end
-	
-		local tier = inst:GetAttribute('Tier') or inst:GetAttribute('Rarity') or 'Common'
-		local rank = tierOrder[tier] or 1
-		local name = inst:GetAttribute('DisplayName') or inst:GetAttribute('ItemName') or inst.Name
-		local mut = inst:GetAttribute('MutationName')
-		if type(mut) == 'string' and mut ~= '' and mut ~= 'None' then
-			name = mut .. ' ' .. tostring(name)
-		end
-		return tostring(name), rank, tierColors[tier] or tierColors.Common
 	end
 	
 	local function addTracked(inst, kind)
@@ -523,7 +537,7 @@ run(function()
 					end
 	
 					local camPos = gameCamera.CFrame.Position
-					local minRank = minTierMap[MinTier.Value] or 1
+					local minRank = ls.minTierMap[MinTier.Value] or 1
 					local maxDist = MaxDistance.Value
 					local candidates = {}
 	
@@ -540,9 +554,11 @@ run(function()
 						local dist = (pos - camPos).Magnitude
 						if dist > maxDist then continue end
 	
-						local name, rank, col = getLootMeta(inst, kind)
-						if kind ~= 'GunDrop' and kind ~= 'ShopDrop' and kind ~= 'LoreTape' and rank < minRank then
-							continue
+						local meta = ls.getLootMeta(inst, kind)
+						if kind ~= 'GunDrop' and kind ~= 'ShopDrop' and kind ~= 'LoreTape' then
+							if meta.rank < minRank and not (AlwaysMutated.Enabled and meta.mutated) then
+								continue
+							end
 						end
 	
 						local screenPos, onScreen = gameCamera:WorldToViewportPoint(pos)
@@ -552,8 +568,8 @@ run(function()
 							dist = dist,
 							x = screenPos.X,
 							y = screenPos.Y,
-							name = name,
-							color = col
+							name = meta.name,
+							color = meta.color
 						})
 					end
 	
@@ -581,7 +597,11 @@ run(function()
 	})
 	MinTier = LootESP:CreateDropdown({
 		Name = 'Min Tier',
-		List = {'All', 'Uncommon+', 'Rare+', 'Epic+', 'Legendary+'}
+		List = {'All', 'Uncommon+', 'Rare+', 'Epic+', 'Legendary+', 'Exclusive+', 'Contraband'}
+	})
+	AlwaysMutated = LootESP:CreateToggle({
+		Name = 'Always Show Mutated',
+		Default = true
 	})
 	ShowGuns = LootESP:CreateToggle({
 		Name = 'Show Guns',
@@ -734,6 +754,12 @@ run(function()
 	local AutoLoot
 	local AutoTrigger
 	local InstantHold
+	local MinTier
+	local AlwaysMutated
+	local MinValue
+	local LootItems
+	local GunsAndDrops
+	local LoreTapes
 	local IncludeRevive
 	local IncludeOther
 	local Cooldown
@@ -741,26 +767,25 @@ run(function()
 	local savedDurations = {}
 	local lastTrigger = 0
 	
-	local function isLootPrompt(prompt)
+	local lootTagKinds = {'LootItem', 'LootTool', 'GunDrop', 'ShopDrop', 'LoreTape'}
+	
+	local function findLootTarget(prompt)
 		local p = prompt.Parent
 		while p and p ~= workspace do
-			if collectionService:HasTag(p, 'LootItem')
-				or collectionService:HasTag(p, 'LootTool')
-				or collectionService:HasTag(p, 'GunDrop')
-				or collectionService:HasTag(p, 'ShopDrop')
-				or collectionService:HasTag(p, 'LoreTape')
-				or p:GetAttribute('Searchable') ~= nil then
-				return true
+			for _, tag in lootTagKinds do
+				if collectionService:HasTag(p, tag) then
+					return p, tag
+				end
 			end
 			p = p.Parent
 		end
 	
 		local action = string.lower(prompt.ActionText or '')
-		if action:find('loot') or action:find('search') or action:find('take') or action:find('pick') or action:find('grab') or action:find('open') then
-			return true
+		if action:find('take') or action:find('pick') or action:find('grab') or action:find('loot') then
+			return prompt.Parent, 'LootItem'
 		end
 	
-		return false
+		return nil, nil
 	end
 	
 	local function isRevivePrompt(prompt)
@@ -768,16 +793,49 @@ run(function()
 		return action:find('revive') ~= nil or action:find('patch') ~= nil or action:find('heal') ~= nil
 	end
 	
+	local function passesLootFilter(inst, kind)
+		if kind == 'GunDrop' or kind == 'ShopDrop' then
+			return GunsAndDrops.Enabled
+		end
+		if kind == 'LoreTape' then
+			return LoreTapes.Enabled
+		end
+		if not LootItems.Enabled then
+			return false
+		end
+	
+		local meta = ls.getLootMeta(inst, kind)
+		local minRank = ls.minTierMap[MinTier.Value] or 1
+	
+		if MinValue.Value > 0 and meta.value > 0 and meta.value < MinValue.Value then
+			if not (AlwaysMutated.Enabled and meta.mutated) then
+				return false
+			end
+		end
+	
+		if meta.rank < minRank then
+			if not (AlwaysMutated.Enabled and meta.mutated) then
+				return false
+			end
+		end
+	
+		return true
+	end
+	
 	local function shouldTrigger(prompt)
 		if not prompt or not prompt.Parent or not prompt.Enabled then
 			return false
 		end
-		if isLootPrompt(prompt) then
-			return true
+	
+		local lootInst, lootKind = findLootTarget(prompt)
+		if lootInst then
+			return passesLootFilter(lootInst, lootKind)
 		end
+	
 		if IncludeRevive.Enabled and isRevivePrompt(prompt) then
 			return true
 		end
+	
 		return IncludeOther.Enabled
 	end
 	
@@ -827,7 +885,7 @@ run(function()
 				table.clear(savedDurations)
 			end
 		end,
-		Tooltip = 'Automatically loots, searches containers, and speeds up prompts (Mobile & PC)'
+		Tooltip = 'Automatically picks up loot with rarity, mutation, and value filters'
 	})
 	AutoTrigger = AutoLoot:CreateToggle({
 		Name = 'Auto Trigger',
@@ -835,6 +893,33 @@ run(function()
 	})
 	InstantHold = AutoLoot:CreateToggle({
 		Name = 'Instant Hold',
+		Default = true
+	})
+	MinTier = AutoLoot:CreateDropdown({
+		Name = 'Min Tier',
+		List = {'All', 'Uncommon+', 'Rare+', 'Epic+', 'Legendary+', 'Exclusive+', 'Contraband'}
+	})
+	AlwaysMutated = AutoLoot:CreateToggle({
+		Name = 'Always Take Mutated',
+		Default = true
+	})
+	MinValue = AutoLoot:CreateSlider({
+		Name = 'Min Value',
+		Min = 0,
+		Max = 10000,
+		Default = 0,
+		Tooltip = 'Minimum item value (0 disables value filter)'
+	})
+	LootItems = AutoLoot:CreateToggle({
+		Name = 'Loot Items',
+		Default = true
+	})
+	GunsAndDrops = AutoLoot:CreateToggle({
+		Name = 'Guns & Drops',
+		Default = true
+	})
+	LoreTapes = AutoLoot:CreateToggle({
+		Name = 'Lore Tapes',
 		Default = true
 	})
 	IncludeRevive = AutoLoot:CreateToggle({
@@ -846,6 +931,243 @@ run(function()
 		Default = false
 	})
 	Cooldown = AutoLoot:CreateSlider({
+		Name = 'Cooldown',
+		Min = 0.05,
+		Max = 1,
+		Default = 0.15,
+		Decimal = 100,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+	
+end)
+
+run(function()
+	local AutoSearch
+	local InstantHold
+	local UsePromptRange
+	local Range
+	local IncludeSafes
+	local Cooldown
+	
+	local trackedPrompts = {}
+	local savedDurations = {}
+	local lastAttempt = {}
+	local lastTrigger = 0
+	
+	local blockedTags = {'LootItem', 'LootTool', 'GunDrop', 'ShopDrop', 'LoreTape', 'ContainerTruck'}
+	local searchKeywords = {'search', 'pod', 'bin', 'drawer', 'locker', 'chest', 'crate', 'trunk', 'cabinet', 'stash'}
+	local safeKeywords = {'safe', 'open', 'crack', 'hack', 'vault'}
+	local ignoreKeywords = {'revive', 'patch', 'heal', 'take', 'pick', 'grab', 'buy', 'shop', 'sell', 'bank', 'drop', 'board', 'drive'}
+	
+	local function getPromptPos(prompt)
+		local p = prompt.Parent
+		if not p then return nil end
+		if p:IsA('Attachment') then
+			return p.WorldPosition
+		elseif p:IsA('BasePart') then
+			return p.Position
+		elseif p:IsA('Model') then
+			local part = p.PrimaryPart or p:FindFirstChildWhichIsA('BasePart')
+			if part then
+				return part.Position
+			end
+			local ok, cf = pcall(p.GetPivot, p)
+			if ok then
+				return cf.Position
+			end
+		end
+		return nil
+	end
+	
+	local function isSearchPrompt(prompt)
+		if not prompt or not prompt:IsA('ProximityPrompt') then
+			return false, nil, false
+		end
+	
+		local p = prompt.Parent
+		local searchableAncestor = nil
+		while p and p ~= workspace do
+			for _, tag in blockedTags do
+				if collectionService:HasTag(p, tag) then
+					return false, nil, false
+				end
+			end
+			if p:GetAttribute('Searchable') ~= nil or collectionService:HasTag(p, 'SearchPop') then
+				searchableAncestor = p
+				break
+			end
+			p = p.Parent
+		end
+	
+		local text = string.lower((prompt.ActionText or '') .. ' ' .. (prompt.ObjectText or '') .. ' ' .. prompt.Name)
+		for _, bad in ignoreKeywords do
+			if text:find(bad) then
+				return false, nil, false
+			end
+		end
+	
+		if searchableAncestor then
+			return true, searchableAncestor, false
+		end
+	
+		for _, kw in searchKeywords do
+			if text:find(kw) then
+				return true, prompt.Parent, false
+			end
+		end
+	
+		for _, kw in safeKeywords do
+			if text:find(kw) then
+				return true, prompt.Parent, true
+			end
+		end
+	
+		return false, nil, false
+	end
+	
+	local function trackPrompt(prompt)
+		local ok, target, isSafe = isSearchPrompt(prompt)
+		if ok then
+			trackedPrompts[prompt] = {
+				target = target,
+				isSafe = isSafe
+			}
+			if InstantHold.Enabled and savedDurations[prompt] == nil then
+				savedDurations[prompt] = prompt.HoldDuration
+				prompt.HoldDuration = 0
+			end
+		end
+	end
+	
+	local function untrackPrompt(prompt)
+		trackedPrompts[prompt] = nil
+		lastAttempt[prompt] = nil
+		if savedDurations[prompt] ~= nil then
+			if prompt and prompt.Parent then
+				pcall(function()
+					prompt.HoldDuration = savedDurations[prompt]
+				end)
+			end
+			savedDurations[prompt] = nil
+		end
+	end
+	
+	local function isAlreadySearched(prompt, target)
+		if not prompt.Enabled then return true end
+		if prompt:GetAttribute('Searched') == true then return true end
+		if target then
+			if target:GetAttribute('Searched') == true or target:GetAttribute('Opened') == true then
+				return true
+			end
+		end
+		return false
+	end
+	
+	AutoSearch = vape.Categories.World:CreateModule({
+		Name = 'AutoSearch',
+		Function = function(callback)
+			if callback then
+				AutoSearch:Clean(workspace.DescendantAdded:Connect(function(inst)
+					if inst:IsA('ProximityPrompt') then
+						trackPrompt(inst)
+					end
+				end))
+	
+				AutoSearch:Clean(workspace.DescendantRemoving:Connect(function(inst)
+					if trackedPrompts[inst] then
+						untrackPrompt(inst)
+					end
+				end))
+	
+				AutoSearch:Clean(proximityPromptService.PromptShown:Connect(function(prompt)
+					if not trackedPrompts[prompt] then
+						trackPrompt(prompt)
+					end
+				end))
+	
+				task.spawn(function()
+					for _, inst in workspace:GetDescendants() do
+						if not AutoSearch.Enabled then break end
+						if inst:IsA('ProximityPrompt') then
+							trackPrompt(inst)
+						end
+					end
+				end)
+	
+				repeat
+					local now = os.clock()
+					if fireproximityprompt and now - lastTrigger >= Cooldown.Value then
+						local root = lplr.Character and lplr.Character:FindFirstChild('HumanoidRootPart')
+						local origin = root and root.Position or (gameCamera and gameCamera.CFrame.Position)
+						if origin then
+							local bestPrompt, bestDist = nil, math.huge
+							for prompt, info in trackedPrompts do
+								if not prompt or not prompt.Parent then
+									untrackPrompt(prompt)
+									continue
+								end
+								if info.isSafe and not IncludeSafes.Enabled then continue end
+								if isAlreadySearched(prompt, info.target) then continue end
+								if lastAttempt[prompt] and now - lastAttempt[prompt] < 1 then continue end
+	
+								local pos = getPromptPos(prompt)
+								if not pos then continue end
+								local dist = (pos - origin).Magnitude
+								local maxDist = UsePromptRange.Enabled and (prompt.MaxActivationDistance + 2) or Range.Value
+								if dist <= maxDist and dist < bestDist then
+									bestPrompt = prompt
+									bestDist = dist
+								end
+							end
+	
+							if bestPrompt then
+								lastTrigger = now
+								lastAttempt[bestPrompt] = now
+								pcall(fireproximityprompt, bestPrompt)
+							end
+						end
+					end
+					task.wait(0.05)
+				until not AutoSearch.Enabled
+			else
+				table.clear(trackedPrompts)
+				table.clear(lastAttempt)
+				for prompt, dur in savedDurations do
+					if prompt and prompt.Parent then
+						pcall(function()
+							prompt.HoldDuration = dur
+						end)
+					end
+				end
+				table.clear(savedDurations)
+			end
+		end,
+		Tooltip = 'Automatically searches nearby Searchable pods, props, and containers'
+	})
+	InstantHold = AutoSearch:CreateToggle({
+		Name = 'Instant Hold',
+		Default = true
+	})
+	UsePromptRange = AutoSearch:CreateToggle({
+		Name = 'Use Prompt Range',
+		Default = true
+	})
+	Range = AutoSearch:CreateSlider({
+		Name = 'Search Range',
+		Min = 5,
+		Max = 35,
+		Default = 15,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+	IncludeSafes = AutoSearch:CreateToggle({
+		Name = 'Include Safes / Doors',
+		Default = true
+	})
+	Cooldown = AutoSearch:CreateSlider({
 		Name = 'Cooldown',
 		Min = 0.05,
 		Max = 1,
