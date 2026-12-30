@@ -74,6 +74,22 @@ task.spawn(function()
 			ls.LootCatalog = mod
 		end
 	end
+
+	local upgradesMod = replicatedStorage:WaitForChild('RunUpgrades', 5)
+	if upgradesMod then
+		local ok, mod = pcall(require, upgradesMod)
+		if ok and type(mod) == 'table' then
+			ls.RunUpgrades = mod
+		end
+	end
+
+	local classesMod = replicatedStorage:WaitForChild('Classes', 5)
+	if classesMod then
+		local ok, mod = pcall(require, classesMod)
+		if ok and type(mod) == 'table' then
+			ls.Classes = mod
+		end
+	end
 end)
 
 local enemyTags = {
@@ -115,23 +131,215 @@ function ls.isEnemyModel(model)
 	return false
 end
 
+function ls.isGunTool(tool)
+	if not tool or not tool:IsA('Tool') then
+		return false
+	end
+	if collectionService:HasTag(tool, 'LootTool') or collectionService:HasTag(tool, 'LootItem') then
+		return false
+	end
+	if tool:GetAttribute('GunId') ~= nil then
+		return true
+	end
+	if ls.PistolShared and ls.PistolShared.Guns and ls.PistolShared.Guns[tool.Name] then
+		return true
+	end
+	return tool:FindFirstChild('Root') ~= nil and tool:FindFirstChild('Handle') ~= nil
+end
+
 function ls.getGunTool()
 	local char = lplr.Character
 	if not char then return nil end
 
 	for _, child in char:GetChildren() do
-		if child:IsA('Tool') then
-			local gunId = child:GetAttribute('GunId')
-			if gunId ~= nil then
-				return child
-			end
-			if ls.PistolShared and ls.PistolShared.Guns and ls.PistolShared.Guns[child.Name] then
-				return child
+		if ls.isGunTool(child) then
+			return child
+		end
+	end
+
+	return nil
+end
+
+local ammoAttrs = {'Ammo', 'Mag', 'Clip', 'MagAmmo', 'Bullets'}
+
+function ls.getAmmo(tool)
+	if tool then
+		for _, attr in ammoAttrs do
+			local val = tool:GetAttribute(attr)
+			if type(val) == 'number' then
+				return val
 			end
 		end
 	end
 
-	return char:FindFirstChildOfClass('Tool')
+	local pgui = lplr:FindFirstChild('PlayerGui')
+	local cluster = pgui and pgui:FindFirstChild('TouchCluster')
+	local ammoBtn = cluster and cluster:FindFirstChild('Ammo')
+	if ammoBtn then
+		for _, desc in ammoBtn:GetDescendants() do
+			if desc:IsA('TextLabel') and desc.Text ~= '' then
+				local num = tonumber(desc.Text:match('^(%d+)'))
+				if num then
+					return num
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+function ls.isLootTool(tool)
+	if not tool or not tool:IsA('Tool') or ls.isGunTool(tool) then
+		return false
+	end
+	if collectionService:HasTag(tool, 'LootTool') or collectionService:HasTag(tool, 'LootItem') then
+		return true
+	end
+	return tool:GetAttribute('Code') ~= nil or tool:GetAttribute('Tier') ~= nil or tool:GetAttribute('Value') ~= nil
+end
+
+function ls.getMaxSlots()
+	if ls.RunUpgrades and type(ls.RunUpgrades.slotsOf) == 'function' then
+		local ok, slots = pcall(ls.RunUpgrades.slotsOf, lplr)
+		if ok and type(slots) == 'number' and slots > 0 then
+			return slots
+		end
+	end
+
+	local bpLevel = math.clamp(math.floor(tonumber(lplr:GetAttribute('BackpackLevel')) or 0), 0, 3)
+	local smugglerBonus = lplr:GetAttribute('Class') == 'Smuggler' and 1 or 0
+	return 5 + bpLevel + smugglerBonus
+end
+
+function ls.getCarriedLootCount()
+	local count = 0
+	local bp = lplr:FindFirstChildOfClass('Backpack')
+	if bp then
+		for _, child in bp:GetChildren() do
+			if ls.isLootTool(child) then
+				count += 1
+			end
+		end
+	end
+	local char = lplr.Character
+	if char then
+		for _, child in char:GetChildren() do
+			if ls.isLootTool(child) then
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+function ls.getTruck()
+	return collectionService:GetTagged('ContainerTruck')[1] or workspace:FindFirstChild('ContainerTruck')
+end
+
+local function getInstCFrame(inst)
+	if not inst then return nil end
+	if inst:IsA('Attachment') then
+		return inst.WorldCFrame
+	elseif inst:IsA('BasePart') then
+		return inst.CFrame
+	elseif inst:IsA('Model') then
+		local ok, cf = pcall(inst.GetPivot, inst)
+		if ok then
+			return cf
+		end
+	end
+	return nil
+end
+
+function ls.getTruckFloorCFrame(truck)
+	truck = truck or ls.getTruck()
+	if not truck then return nil end
+
+	local floor = truck:FindFirstChild('Floor', true)
+	if floor and floor:IsA('BasePart') then
+		return CFrame.new(floor.Position + Vector3.new(0, floor.Size.Y / 2 + 3.5, 0)) * floor.CFrame.Rotation
+	end
+
+	local piv = getInstCFrame(truck)
+	return piv and (piv * CFrame.new(0, 4, 0)) or nil
+end
+
+function ls.findTruckPrompt(truck, keywords)
+	truck = truck or ls.getTruck()
+	if not truck then return nil, nil end
+
+	for _, desc in truck:GetDescendants() do
+		if desc:IsA('ProximityPrompt') then
+			local parts = {
+				desc.ActionText or '',
+				desc.ObjectText or '',
+				desc.Name or '',
+				desc.Parent and desc.Parent.Name or ''
+			}
+			local text = string.lower(table.concat(parts, ' '))
+			for _, kw in keywords do
+				if text:find(kw) then
+					return desc, getInstCFrame(desc.Parent)
+				end
+			end
+		end
+	end
+
+	return nil, nil
+end
+
+function ls.getTruckCotTarget(truck)
+	truck = truck or ls.getTruck()
+	if not truck then return nil, nil end
+
+	local prompt, cf = ls.findTruckPrompt(truck, {'cot', 'bed', 'rest', 'lie', 'heal', 'revive', 'bunk', 'climb'})
+	if prompt then
+		return prompt, cf
+	end
+
+	for _, desc in truck:GetDescendants() do
+		if desc:IsA('Model') or desc:IsA('BasePart') then
+			local n = string.lower(desc.Name)
+			if n:find('cot') or n:find('bed') or n:find('bunk') then
+				local p = desc:FindFirstChildWhichIsA('ProximityPrompt', true)
+				return p, getInstCFrame(desc)
+			end
+		end
+	end
+
+	return nil, ls.getTruckFloorCFrame(truck)
+end
+
+function ls.getTruckDropTarget(truck, destMode)
+	truck = truck or ls.getTruck()
+	if not truck then return nil, nil end
+
+	if destMode == 'Truck Pen' then
+		local prompt, cf = ls.findTruckPrompt(truck, {'pen', 'bank', 'deposit', 'drop', 'safe', 'stash', 'store'})
+		if cf then
+			return prompt, cf
+		end
+		for _, desc in truck:GetDescendants() do
+			if desc:IsA('Model') or desc:IsA('BasePart') then
+				local n = string.lower(desc.Name)
+				if n:find('pen') or n:find('safe') or n:find('dropzone') or n:find('deposit') then
+					return desc:FindFirstChildWhichIsA('ProximityPrompt', true), getInstCFrame(desc)
+				end
+			end
+		end
+	elseif destMode == 'Truck Ramp' then
+		local prompt, cf = ls.findTruckPrompt(truck, {'ramp', 'back', 'door'})
+		if cf then
+			return prompt, cf
+		end
+		local floor = truck:FindFirstChild('Floor', true)
+		if floor and floor:IsA('BasePart') then
+			return nil, floor.CFrame * CFrame.new(0, floor.Size.Y / 2 + 3.5, floor.Size.Z / 2 - 4)
+		end
+	end
+
+	return nil, ls.getTruckFloorCFrame(truck)
 end
 
 function ls.getGunStats(tool)
@@ -251,6 +459,207 @@ function ls.getReloadRemote()
 	return Pistol1911 and Pistol1911:FindFirstChild('ReloadRequest')
 end
 
+local activeHoldInputs = {}
+local activeMouseHold = false
+local actionLabels = {
+	['USE'] = true,
+	['THROW'] = true,
+	['PATCH UP'] = true,
+	['SET IT DOWN'] = true,
+	['CALL'] = true
+}
+
+local function getFireButtons()
+	local pgui = lplr:FindFirstChild('PlayerGui')
+	local cluster = pgui and pgui:FindFirstChild('TouchCluster')
+	if not cluster then return {} end
+
+	local btns = {}
+	for _, name in {'Fire', 'FireL'} do
+		local btn = cluster:FindFirstChild(name)
+		if btn and btn:IsA('GuiObject') and btn.Visible then
+			local lbl = btn:FindFirstChild('Label')
+			local txt = lbl and lbl:IsA('TextLabel') and lbl.Text or ''
+			if not actionLabels[txt] then
+				table.insert(btns, btn)
+			end
+		end
+	end
+	return btns
+end
+
+local function releaseButtonHold(btn)
+	local fakeInput = activeHoldInputs[btn]
+	if not fakeInput then
+		return false
+	end
+	activeHoldInputs[btn] = nil
+	fakeInput.UserInputState = Enum.UserInputState.End
+	if not getconnections then
+		return false
+	end
+
+	local ok, conns = pcall(getconnections, inputService.InputEnded)
+	if not ok or type(conns) ~= 'table' then
+		return false
+	end
+
+	local fired = false
+	for _, conn in conns do
+		if conn.Enabled ~= false and conn.Function then
+			local match = true
+			if debug and debug.getupvalues then
+				local uOk, ups = pcall(debug.getupvalues, conn.Function)
+				if uOk and type(ups) == 'table' then
+					match = false
+					for _, val in ups do
+						if val == btn then
+							match = true
+							break
+						end
+					end
+				end
+			end
+			if match then
+				fired = true
+				pcall(conn.Function, fakeInput)
+			end
+		end
+	end
+	return fired
+end
+
+local function pressButtonHold(btn)
+	if activeHoldInputs[btn] then
+		if btn:GetAttribute('Pressed') == true then
+			return true
+		end
+		releaseButtonHold(btn)
+	end
+
+	if not getconnections then
+		return false
+	end
+
+	local ok, conns = pcall(getconnections, btn.InputBegan)
+	if not ok or type(conns) ~= 'table' or #conns == 0 then
+		return false
+	end
+
+	local fakeInput = {
+		UserInputType = Enum.UserInputType.MouseButton1,
+		UserInputState = Enum.UserInputState.Begin,
+		Position = Vector3.zero,
+		Delta = Vector3.zero
+	}
+	local fired = false
+	for _, conn in conns do
+		if conn.Enabled ~= false and conn.Function then
+			fired = true
+			pcall(conn.Function, fakeInput)
+		end
+	end
+	if fired then
+		activeHoldInputs[btn] = fakeInput
+	end
+	return fired
+end
+
+function ls.setFiring(holding, tool)
+	if holding then
+		local usedTouch = false
+		for _, btn in getFireButtons() do
+			if pressButtonHold(btn) then
+				usedTouch = true
+			end
+		end
+		if usedTouch then
+			return true
+		end
+
+		if not inputService.TouchEnabled and mouse1press and (isrbxactive or iswindowactive) and (isrbxactive or iswindowactive)() then
+			if not activeMouseHold then
+				activeMouseHold = true
+				pcall(mouse1press)
+			end
+			return true
+		end
+
+		return false
+	else
+		for btn in table.clone(activeHoldInputs) do
+			releaseButtonHold(btn)
+		end
+		if activeMouseHold then
+			activeMouseHold = false
+			if mouse1release then
+				pcall(mouse1release)
+			end
+		end
+		if tool then
+			pcall(tool.Deactivate, tool)
+		end
+		return true
+	end
+end
+
+function ls.fireOnce(tool)
+	ls.setFiring(false, tool)
+
+	local usedTouch = false
+	for _, btn in getFireButtons() do
+		if pressButtonHold(btn) then
+			usedTouch = true
+		end
+	end
+
+	if usedTouch then
+		task.delay(0.03, function()
+			for btn in table.clone(activeHoldInputs) do
+				releaseButtonHold(btn)
+			end
+		end)
+		return true
+	end
+
+	if tool then
+		pcall(function()
+			tool:Deactivate()
+			tool:Activate()
+		end)
+		task.delay(0.03, function()
+			pcall(tool.Deactivate, tool)
+		end)
+		return true
+	end
+
+	return false
+end
+
+function ls.fireAuto(tool, minDelay)
+	if not tool then
+		ls.setFiring(false)
+		return minDelay or 0.05
+	end
+
+	local stats = ls.getGunStats(tool)
+	local interval = (stats and tonumber(stats.FireInterval)) or 0.1
+	local cooldown = math.max(minDelay or 0, interval)
+
+	if stats and stats.Automatic and (minDelay or 0) <= interval then
+		if ls.setFiring(true, tool) then
+			return 0
+		end
+	end
+
+	ls.fireOnce(tool)
+	return cooldown
+end
+
+vape:Clean(function()
+	ls.setFiring(false)
+end)
+
 run(function()
 	entitylib.targetCheck = function(entity)
 		if entity.Player then
@@ -275,35 +684,6 @@ run(function()
 	local Threshold
 	local lastReload = 0
 	
-	local ammoAttrs = {'Ammo', 'Mag', 'Clip', 'MagAmmo', 'Bullets'}
-	
-	local function getCurrentAmmo(tool)
-		if tool then
-			for _, attr in ammoAttrs do
-				local val = tool:GetAttribute(attr)
-				if type(val) == 'number' then
-					return val
-				end
-			end
-		end
-	
-		local pgui = lplr:FindFirstChild('PlayerGui')
-		local cluster = pgui and pgui:FindFirstChild('TouchCluster')
-		local ammoBtn = cluster and cluster:FindFirstChild('Ammo')
-		if ammoBtn then
-			for _, desc in ammoBtn:GetDescendants() do
-				if desc:IsA('TextLabel') and desc.Text ~= '' then
-					local num = tonumber(desc.Text:match('^(%d+)'))
-					if num then
-						return num
-					end
-				end
-			end
-		end
-	
-		return nil
-	end
-	
 	local function triggerReload()
 		local remote = ls.getReloadRemote()
 		if remote then
@@ -320,7 +700,7 @@ run(function()
 				repeat
 					local tool = ls.getGunTool()
 					if tool then
-						local ammo = getCurrentAmmo(tool)
+						local ammo = ls.getAmmo(tool)
 						if ammo and ammo <= Threshold.Value and os.clock() - lastReload > 1.2 then
 							lastReload = os.clock()
 							triggerReload()
@@ -339,6 +719,429 @@ run(function()
 		Default = 0
 	})
 	
+end)
+
+run(function()
+	local GunMod
+	local NoRecoil
+	local NoSpread
+	local ForceAuto
+	local RapidFire
+	local FireIntervalMult
+	local FastReload
+	local ReloadMult
+	local InstantDraw
+	local NoSlowdown
+	local NoFalloff
+	local NoOverheat
+	
+	local origGunStats = {}
+	local origHeatStats = {}
+	local origRootAttrs = {}
+	local origStatsOf = nil
+	
+	local reloadFields = {
+		'ReloadTime',
+		'ReloadTimeEmpty',
+		'ReloadStart',
+		'ReloadShell',
+		'ReloadEnd',
+		'ReloadTimeThumb',
+		'ReloadTimeEmptyThumb'
+	}
+	
+	local recoilRootAttrs = {
+		KickScale = 0,
+		KickUp = 0,
+		KickBack = 0,
+		KickFlip = 0,
+		SlideKick = 0,
+		SteadyRecoil = 1
+	}
+	
+	local trackedFields = {
+		'FireInterval',
+		'Automatic',
+		'Action',
+		'Spread',
+		'DrawTime',
+		'MoveSpeed',
+		'Control',
+		'FalloffStart',
+		'FalloffEnd',
+		'FalloffMin',
+		'ReloadTime',
+		'ReloadTimeEmpty',
+		'ReloadStart',
+		'ReloadShell',
+		'ReloadEnd',
+		'ReloadTimeThumb',
+		'ReloadTimeEmptyThumb'
+	}
+	
+	local function cacheGunDefaults(guns)
+		for id, stats in guns do
+			if type(stats) ~= 'table' then continue end
+			if not origGunStats[id] then
+				local saved = {}
+				for _, field in trackedFields do
+					saved[field] = stats[field]
+				end
+				origGunStats[id] = saved
+			end
+			if type(stats.Heat) == 'table' and not origHeatStats[id] then
+				origHeatStats[id] = {
+					spinUp = stats.Heat.spinUp,
+					cool = stats.Heat.cool,
+					grace = stats.Heat.grace,
+					lock = stats.Heat.lock
+				}
+			end
+		end
+	end
+	
+	local function applyStatsMod(stats, baseStats, baseHeat)
+		if type(stats) ~= 'table' then return end
+		baseStats = baseStats or stats
+	
+		if NoRecoil.Enabled then
+			stats.Control = 100
+		elseif baseStats.Control ~= nil then
+			stats.Control = baseStats.Control
+		end
+	
+		if NoSpread.Enabled then
+			stats.Spread = 0
+		else
+			stats.Spread = baseStats.Spread
+		end
+	
+		if ForceAuto.Enabled then
+			stats.Automatic = true
+			stats.Action = 'AUTO'
+		else
+			stats.Automatic = baseStats.Automatic
+			stats.Action = baseStats.Action
+		end
+	
+		if RapidFire.Enabled and type(baseStats.FireInterval) == 'number' then
+			stats.FireInterval = math.max(0.025, baseStats.FireInterval * FireIntervalMult.Value)
+		elseif baseStats.FireInterval ~= nil then
+			stats.FireInterval = baseStats.FireInterval
+		end
+	
+		if FastReload.Enabled then
+			for _, field in reloadFields do
+				if type(baseStats[field]) == 'number' then
+					stats[field] = math.max(0.05, baseStats[field] * ReloadMult.Value)
+				end
+			end
+		else
+			for _, field in reloadFields do
+				stats[field] = baseStats[field]
+			end
+		end
+	
+		if InstantDraw.Enabled and baseStats.DrawTime ~= nil then
+			stats.DrawTime = 0.01
+		else
+			stats.DrawTime = baseStats.DrawTime
+		end
+	
+		if NoSlowdown.Enabled and baseStats.MoveSpeed ~= nil then
+			stats.MoveSpeed = 1
+		else
+			stats.MoveSpeed = baseStats.MoveSpeed
+		end
+	
+		if NoFalloff.Enabled then
+			if baseStats.FalloffStart ~= nil then stats.FalloffStart = 1000 end
+			if baseStats.FalloffEnd ~= nil then stats.FalloffEnd = 1000 end
+			if baseStats.FalloffMin ~= nil then stats.FalloffMin = 1 end
+		else
+			stats.FalloffStart = baseStats.FalloffStart
+			stats.FalloffEnd = baseStats.FalloffEnd
+			stats.FalloffMin = baseStats.FalloffMin
+		end
+	
+		if type(stats.Heat) == 'table' then
+			if NoOverheat.Enabled then
+				stats.Heat.spinUp = 0
+				stats.Heat.cool = 0.01
+				stats.Heat.grace = 0
+				stats.Heat.lock = 0
+			elseif baseHeat then
+				stats.Heat.spinUp = baseHeat.spinUp
+				stats.Heat.cool = baseHeat.cool
+				stats.Heat.grace = baseHeat.grace
+				stats.Heat.lock = baseHeat.lock
+			end
+		end
+	end
+	
+	local function applyRootAttrs(tool)
+		if not ls.isGunTool(tool) then return end
+		local root = tool:FindFirstChild('Root')
+		if not root then return end
+	
+		if not origRootAttrs[root] then
+			local saved = {}
+			for attr in recoilRootAttrs do
+				saved[attr] = root:GetAttribute(attr)
+			end
+			origRootAttrs[root] = saved
+		end
+	
+		local saved = origRootAttrs[root]
+		for attr, modVal in recoilRootAttrs do
+			if NoRecoil.Enabled then
+				root:SetAttribute(attr, modVal)
+			else
+				root:SetAttribute(attr, saved[attr])
+			end
+		end
+	end
+	
+	local function restoreAllRootAttrs()
+		for root, saved in origRootAttrs do
+			if root and root.Parent then
+				for attr, val in saved do
+					pcall(function()
+						root:SetAttribute(attr, val)
+					end)
+				end
+			end
+		end
+		table.clear(origRootAttrs)
+	end
+	
+	local function applyAllGuns()
+		local sharedMod = ls.PistolShared
+		if sharedMod and type(sharedMod.Guns) == 'table' then
+			cacheGunDefaults(sharedMod.Guns)
+			for id, stats in sharedMod.Guns do
+				if type(stats) == 'table' then
+					applyStatsMod(stats, origGunStats[id], origHeatStats[id])
+				end
+			end
+	
+			if type(sharedMod.statsOf) == 'function' and not origStatsOf then
+				origStatsOf = sharedMod.statsOf
+				sharedMod.statsOf = function(tool)
+					local res = origStatsOf(tool)
+					if GunMod.Enabled and type(res) == 'table' then
+						local gunId = tool and (tool:GetAttribute('GunId') or tool.Name) or sharedMod.Starter
+						if res ~= sharedMod.Guns[gunId] then
+							local clone = table.clone(res)
+							if type(res.Heat) == 'table' then
+								clone.Heat = table.clone(res.Heat)
+							end
+							applyStatsMod(clone, origGunStats[gunId] or res, origHeatStats[gunId])
+							clone.MagSize = res.MagSize
+							clone.Reserve = res.Reserve
+							return clone
+						end
+					end
+					return res
+				end
+			end
+		end
+	
+		local bp = lplr:FindFirstChildOfClass('Backpack')
+		if bp then
+			for _, child in bp:GetChildren() do
+				applyRootAttrs(child)
+			end
+		end
+		local char = lplr.Character
+		if char then
+			for _, child in char:GetChildren() do
+				applyRootAttrs(child)
+			end
+		end
+	end
+	
+	local function restoreAllGuns()
+		local sharedMod = ls.PistolShared
+		if sharedMod then
+			if origStatsOf then
+				sharedMod.statsOf = origStatsOf
+				origStatsOf = nil
+			end
+			if type(sharedMod.Guns) == 'table' then
+				for id, saved in origGunStats do
+					local stats = sharedMod.Guns[id]
+					if type(stats) == 'table' then
+						for field, val in saved do
+							stats[field] = val
+						end
+						local heatSaved = origHeatStats[id]
+						if type(stats.Heat) == 'table' and heatSaved then
+							stats.Heat.spinUp = heatSaved.spinUp
+							stats.Heat.cool = heatSaved.cool
+							stats.Heat.grace = heatSaved.grace
+							stats.Heat.lock = heatSaved.lock
+						end
+					end
+				end
+			end
+		end
+	
+		restoreAllRootAttrs()
+	end
+	
+	local function hookContainer(container)
+		if not container then return end
+		for _, child in container:GetChildren() do
+			applyRootAttrs(child)
+		end
+		GunMod:Clean(container.ChildAdded:Connect(function(child)
+			task.wait(0.05)
+			if GunMod.Enabled then
+				applyRootAttrs(child)
+			end
+		end))
+	end
+	
+	GunMod = vape.Categories.Combat:CreateModule({
+		Name = 'GunMod',
+		Function = function(callback)
+			if callback then
+				if not ls.PistolShared then
+					task.spawn(function()
+						for _ = 1, 25 do
+							if not GunMod.Enabled then return end
+							if ls.PistolShared then
+								applyAllGuns()
+								return
+							end
+							task.wait(0.25)
+						end
+					end)
+				end
+				applyAllGuns()
+				hookContainer(lplr:FindFirstChildOfClass('Backpack'))
+				hookContainer(lplr.Character)
+	
+				GunMod:Clean(lplr.CharacterAdded:Connect(function(newChar)
+					task.wait(0.3)
+					if GunMod.Enabled then
+						applyAllGuns()
+						hookContainer(newChar)
+						hookContainer(lplr:FindFirstChildOfClass('Backpack'))
+					end
+				end))
+	
+				GunMod:Clean(runService.RenderStepped:Connect(function()
+					if NoRecoil.Enabled and gameCamera and gameCamera:GetAttribute('ShotShake') ~= nil then
+						gameCamera:SetAttribute('ShotShake', CFrame.identity)
+					end
+				end))
+			else
+				restoreAllGuns()
+			end
+		end,
+		Tooltip = 'Modifies gun stats: no recoil, no spread, full auto, rapid fire, fast reload, and more'
+	})
+	NoRecoil = GunMod:CreateToggle({
+		Name = 'No Recoil',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	NoSpread = GunMod:CreateToggle({
+		Name = 'No Spread',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	ForceAuto = GunMod:CreateToggle({
+		Name = 'Force Automatic',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	RapidFire = GunMod:CreateToggle({
+		Name = 'Rapid Fire',
+		Default = false,
+		Function = function(callback)
+			if FireIntervalMult and FireIntervalMult.Object then
+				FireIntervalMult.Object.Visible = callback
+			end
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	FireIntervalMult = GunMod:CreateSlider({
+		Name = 'Fire Delay Mult',
+		Min = 0.1,
+		Max = 1,
+		Default = 0.5,
+		Decimal = 100,
+		Darker = true,
+		Visible = false,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end,
+		Suffix = function()
+			return 'x'
+		end
+	})
+	FastReload = GunMod:CreateToggle({
+		Name = 'Fast Reload',
+		Default = true,
+		Function = function(callback)
+			if ReloadMult and ReloadMult.Object then
+				ReloadMult.Object.Visible = callback
+			end
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	ReloadMult = GunMod:CreateSlider({
+		Name = 'Reload Time Mult',
+		Min = 0.1,
+		Max = 1,
+		Default = 0.4,
+		Decimal = 100,
+		Darker = true,
+		Visible = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end,
+		Suffix = function()
+			return 'x'
+		end
+	})
+	InstantDraw = GunMod:CreateToggle({
+		Name = 'Instant Draw',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	NoSlowdown = GunMod:CreateToggle({
+		Name = 'No Move Slowdown',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	NoFalloff = GunMod:CreateToggle({
+		Name = 'No Damage Falloff',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
+	NoOverheat = GunMod:CreateToggle({
+		Name = 'No Overheat / SpinUp',
+		Default = true,
+		Function = function()
+			if GunMod.Enabled then applyAllGuns() end
+		end
+	})
 end)
 
 run(function()
@@ -408,20 +1211,37 @@ run(function()
 		Function = function(callback)
 			if callback then
 				repeat
-					local target = getTriggerBotTarget()
-					if target and delayCheck < os.clock() then
-						local tool = ls.getGunTool()
-						if tool then
-							tool:Activate()
-							targetinfo.Targets[target] = os.clock() + 1
-							delayCheck = os.clock() + getShotCooldown(tool)
+					local char = lplr.Character
+					local hum = char and char:FindFirstChildOfClass('Humanoid')
+					local canShoot = char and hum and hum.Health > 0 and not char:GetAttribute('Knocked') and not char:GetAttribute('OnCot')
+					local tool = canShoot and ls.getGunTool() or nil
+					local ammo = tool and ls.getAmmo(tool)
+					local target = (tool and ammo ~= 0) and getTriggerBotTarget() or nil
+	
+					if target then
+						targetinfo.Targets[target] = os.clock() + 1
+						local stats = ls.getGunStats(tool)
+						local interval = stats and tonumber(stats.FireInterval) or 0.1
+						local cooldown = getShotCooldown(tool)
+						local wantHold = stats and stats.Automatic == true and ShootDelay.Value <= interval
+	
+						if wantHold and ls.setFiring(true, tool) then
+							delayCheck = os.clock() + cooldown
+						elseif delayCheck < os.clock() then
+							ls.fireOnce(tool)
+							delayCheck = os.clock() + cooldown
 						end
+					else
+						ls.setFiring(false, tool)
 					end
 					task.wait()
 				until not TriggerBot.Enabled
+				ls.setFiring(false)
+			else
+				ls.setFiring(false)
 			end
 		end,
-		Tooltip = 'Automatically activates your gun when an enemy enters your crosshair'
+		Tooltip = 'Automatically fires semi & automatic guns when an enemy enters your crosshair'
 	})
 	RespectFireRate = TriggerBot:CreateToggle({
 		Name = 'Respect Fire Rate',
@@ -944,6 +1764,154 @@ run(function()
 end)
 
 run(function()
+	local AutoRest
+	local Mode
+	local InstantHold
+	local ReturnAfterRevive
+	local Cooldown
+	
+	local lastAction = 0
+	local savedReturnCF = nil
+	local wasDowned = false
+	
+	local function triggerPrompt(prompt)
+		if not prompt or not prompt.Parent or not prompt.Enabled or not fireproximityprompt then
+			return false
+		end
+	
+		local origHold = prompt.HoldDuration
+		if InstantHold.Enabled and origHold > 0 then
+			pcall(function()
+				prompt.HoldDuration = 0
+			end)
+		end
+	
+		local ok = pcall(fireproximityprompt, prompt)
+	
+		if InstantHold.Enabled and origHold > 0 and prompt.Parent then
+			task.delay(0.1, function()
+				if prompt and prompt.Parent then
+					pcall(function()
+						prompt.HoldDuration = origHold
+					end)
+				end
+			end)
+		end
+	
+		return ok
+	end
+	
+	AutoRest = vape.Categories.World:CreateModule({
+		Name = 'AutoRest',
+		Function = function(callback)
+			if callback then
+				savedReturnCF = nil
+				wasDowned = false
+	
+				repeat
+					local char = lplr.Character
+					local hum = char and char:FindFirstChildOfClass('Humanoid')
+					local hrp = char and char:FindFirstChild('HumanoidRootPart')
+	
+					if char and hum and hrp and hum.Health > 0 and not char:GetAttribute('AllowDeath') then
+						local knocked = char:GetAttribute('Knocked') == true
+						local onCot = char:GetAttribute('OnCot') == true
+	
+						if knocked then
+							wasDowned = true
+							if Mode.Value == 'Reset' then
+								if os.clock() - lastAction >= Cooldown.Value then
+									lastAction = os.clock()
+									pcall(function()
+										hum.Health = 0
+										hum:ChangeState(Enum.HumanoidStateType.Dead)
+									end)
+									if hum.Health > 0 then
+										pcall(char.BreakJoints, char)
+									end
+								end
+							elseif not onCot and os.clock() - lastAction >= Cooldown.Value then
+								local truck = ls.getTruck()
+								local prompt, cotCF = ls.getTruckCotTarget(truck)
+								if cotCF then
+									if ReturnAfterRevive.Enabled and not savedReturnCF then
+										savedReturnCF = hrp.CFrame
+									end
+	
+									lastAction = os.clock()
+									if (hrp.Position - cotCF.Position).Magnitude > 6 then
+										hrp.AssemblyLinearVelocity = Vector3.zero
+										hrp.CFrame = cotCF + Vector3.new(0, 2.5, 0)
+										task.wait(0.08)
+									end
+	
+									if not prompt then
+										prompt = ls.getTruckCotTarget(truck)
+									end
+									if prompt then
+										triggerPrompt(prompt)
+									end
+								end
+							end
+						elseif wasDowned and not onCot then
+							wasDowned = false
+							if ReturnAfterRevive.Enabled and savedReturnCF then
+								local ret = savedReturnCF
+								savedReturnCF = nil
+								task.wait(0.25)
+								if AutoRest.Enabled and lplr.Character == char and hrp.Parent and hum.Health > 0 and not char:GetAttribute('Knocked') then
+									hrp.AssemblyLinearVelocity = Vector3.zero
+									hrp.CFrame = ret
+								end
+							end
+						end
+					else
+						wasDowned = false
+						savedReturnCF = nil
+					end
+	
+					task.wait(0.1)
+				until not AutoRest.Enabled
+			else
+				savedReturnCF = nil
+				wasDowned = false
+			end
+		end,
+		Tooltip = 'Automatically rests on the Truck Cot or resets your character when downed'
+	})
+	Mode = AutoRest:CreateDropdown({
+		Name = 'Mode',
+		List = {'Truck Cot', 'Reset'},
+		Function = function(val)
+			if InstantHold and InstantHold.Object then
+				InstantHold.Object.Visible = val == 'Truck Cot'
+			end
+			if ReturnAfterRevive and ReturnAfterRevive.Object then
+				ReturnAfterRevive.Object.Visible = val == 'Truck Cot'
+			end
+		end
+	})
+	InstantHold = AutoRest:CreateToggle({
+		Name = 'Instant Hold',
+		Default = true
+	})
+	ReturnAfterRevive = AutoRest:CreateToggle({
+		Name = 'Return After Revive',
+		Default = false
+	})
+	Cooldown = AutoRest:CreateSlider({
+		Name = 'Cooldown',
+		Min = 0.2,
+		Max = 5,
+		Default = 0.6,
+		Decimal = 10,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
+end)
+
+run(function()
 	local AutoSearch
 	local InstantHold
 	local UsePromptRange
@@ -1178,4 +2146,127 @@ run(function()
 		end
 	})
 	
+end)
+
+run(function()
+	local AutoTruckTP
+	local Destination
+	local SlotsLeft
+	local WaitUntilEmptied
+	local AutoDeposit
+	local TPBack
+	local SafeDistance
+	local Cooldown
+	
+	local lastTP = 0
+	local waitingEmpty = false
+	local savedReturnCF = nil
+	
+	AutoTruckTP = vape.Categories.World:CreateModule({
+		Name = 'AutoTruckTP',
+		Function = function(callback)
+			if callback then
+				waitingEmpty = false
+				savedReturnCF = nil
+	
+				repeat
+					local char = lplr.Character
+					local hum = char and char:FindFirstChildOfClass('Humanoid')
+					local hrp = char and char:FindFirstChild('HumanoidRootPart')
+	
+					if char and hum and hrp and hum.Health > 0 and not hum.SeatPart and not char:GetAttribute('Knocked') and not char:GetAttribute('OnCot') then
+						local carried = ls.getCarriedLootCount()
+						local maxSlots = ls.getMaxSlots()
+						local triggerCount = math.max(1, maxSlots - SlotsLeft.Value)
+	
+						if carried < triggerCount then
+							if waitingEmpty and carried == 0 and TPBack.Enabled and savedReturnCF then
+								local ret = savedReturnCF
+								savedReturnCF = nil
+								waitingEmpty = false
+								task.wait(0.2)
+								if AutoTruckTP.Enabled and lplr.Character == char and hrp.Parent and hum.Health > 0 then
+									hrp.AssemblyLinearVelocity = Vector3.zero
+									hrp.CFrame = ret
+								end
+							elseif not WaitUntilEmptied.Enabled or carried == 0 then
+								waitingEmpty = false
+								savedReturnCF = nil
+							end
+						elseif not (WaitUntilEmptied.Enabled and waitingEmpty) and os.clock() - lastTP >= Cooldown.Value then
+							local truck = ls.getTruck()
+							local prompt, destCF = ls.getTruckDropTarget(truck, Destination.Value)
+							if destCF then
+								local dist = (hrp.Position - destCF.Position).Magnitude
+								if dist > SafeDistance.Value then
+									if TPBack.Enabled and not savedReturnCF then
+										savedReturnCF = hrp.CFrame
+									end
+									lastTP = os.clock()
+									waitingEmpty = true
+									hrp.AssemblyLinearVelocity = Vector3.zero
+									hrp.CFrame = destCF
+	
+									if AutoDeposit.Enabled and prompt and prompt.Enabled and fireproximityprompt then
+										task.wait(0.1)
+										pcall(fireproximityprompt, prompt)
+									end
+								else
+									waitingEmpty = true
+								end
+							end
+						end
+					end
+	
+					task.wait(0.2)
+				until not AutoTruckTP.Enabled
+			else
+				waitingEmpty = false
+				savedReturnCF = nil
+			end
+		end,
+		Tooltip = 'Automatically teleports to the Truck / Home when your loot inventory is full'
+	})
+	Destination = AutoTruckTP:CreateDropdown({
+		Name = 'Destination',
+		List = {'Truck Floor', 'Truck Pen', 'Truck Ramp'}
+	})
+	SlotsLeft = AutoTruckTP:CreateSlider({
+		Name = 'Trigger Slots Left',
+		Min = 0,
+		Max = 4,
+		Default = 0,
+		Tooltip = '0 = teleport only when completely full'
+	})
+	WaitUntilEmptied = AutoTruckTP:CreateToggle({
+		Name = 'Wait Until Emptied',
+		Default = true
+	})
+	AutoDeposit = AutoTruckTP:CreateToggle({
+		Name = 'Auto Deposit Prompt',
+		Default = false,
+		Tooltip = 'Fires any deposit/pen/bank ProximityPrompt found at the destination'
+	})
+	TPBack = AutoTruckTP:CreateToggle({
+		Name = 'Return When Emptied',
+		Default = false
+	})
+	SafeDistance = AutoTruckTP:CreateSlider({
+		Name = 'Truck Safe Radius',
+		Min = 8,
+		Max = 50,
+		Default = 20,
+		Suffix = function(val)
+			return val == 1 and 'stud' or 'studs'
+		end
+	})
+	Cooldown = AutoTruckTP:CreateSlider({
+		Name = 'Cooldown',
+		Min = 1,
+		Max = 15,
+		Default = 3,
+		Suffix = function(val)
+			return val == 1 and 'second' or 'seconds'
+		end
+	})
 end)
