@@ -485,38 +485,37 @@ local actionLabels = {
 	['CALL'] = true
 }
 
-local function fireSignalWithConns(signal, ...)
-	if firesignal then
-		local ok = pcall(firesignal, signal, ...)
-		if ok then
-			return true
-		end
-	end
-
-	if not getconnections then
-		return false
-	end
-
-	local ok, conns = pcall(getconnections, signal)
-	if not ok or type(conns) ~= 'table' or #conns == 0 then
-		return false
-	end
-
-	local fired = false
-	for _, conn in conns do
-		if conn.Enabled ~= false then
-			if type(conn.Fire) == 'function' then
-				if pcall(conn.Fire, conn, ...) then
-					fired = true
-				end
-			elseif conn.Function then
-				if pcall(conn.Function, ...) then
-					fired = true
+local function fireSignalWithConns(signal, checkFn, ...)
+	if getconnections then
+		local ok, conns = pcall(getconnections, signal)
+		if ok and type(conns) == 'table' then
+			for _, conn in conns do
+				if conn.Enabled ~= false then
+					if conn.Function then
+						pcall(conn.Function, ...)
+						if not checkFn or checkFn() then
+							return true
+						end
+					end
+					if type(conn.Fire) == 'function' then
+						pcall(conn.Fire, conn, ...)
+						if not checkFn or checkFn() then
+							return true
+						end
+					end
 				end
 			end
 		end
 	end
-	return fired
+
+	if firesignal then
+		local ok = pcall(firesignal, signal, ...)
+		if ok and (not checkFn or checkFn()) then
+			return true
+		end
+	end
+
+	return false
 end
 
 local function getFireButtons()
@@ -546,50 +545,51 @@ local function releaseButtonHold(btn)
 	activeHoldInputs[btn] = nil
 	fakeInput.UserInputState = Enum.UserInputState.End
 
-	if firesignal then
-		pcall(firesignal, inputService.InputEnded, fakeInput)
-		if btn:GetAttribute('Pressed') ~= true then
-			return true
-		end
+	local function isReleased()
+		return btn:GetAttribute('Pressed') ~= true
 	end
 
-	if not getconnections then
-		return false
-	end
-
-	local ok, conns = pcall(getconnections, inputService.InputEnded)
-	if not ok or type(conns) ~= 'table' then
-		return false
-	end
-
-	local fired = false
-	for _, conn in conns do
-		if conn.Enabled ~= false and (conn.Function or type(conn.Fire) == 'function') then
-			local match = true
-			if conn.Function and debug and debug.getupvalues then
-				local uOk, ups = pcall(debug.getupvalues, conn.Function)
-				if uOk and type(ups) == 'table' then
-					match = false
-					for _, val in ups do
-						if val == btn then
-							match = true
-							break
+	if getconnections then
+		local ok, conns = pcall(getconnections, inputService.InputEnded)
+		if ok and type(conns) == 'table' then
+			for _, conn in conns do
+				if conn.Enabled ~= false and (conn.Function or type(conn.Fire) == 'function') then
+					local match = true
+					if conn.Function and debug and debug.getupvalues then
+						local uOk, ups = pcall(debug.getupvalues, conn.Function)
+						if uOk and type(ups) == 'table' then
+							match = false
+							for _, val in ups do
+								if val == btn then
+									match = true
+									break
+								end
+							end
+						end
+					end
+					if match then
+						if conn.Function then
+							pcall(conn.Function, fakeInput)
+							if isReleased() then return true end
+						end
+						if type(conn.Fire) == 'function' then
+							pcall(conn.Fire, conn, fakeInput)
+							if isReleased() then return true end
 						end
 					end
 				end
 			end
-			if match then
-				if type(conn.Fire) == 'function' then
-					if pcall(conn.Fire, conn, fakeInput) then
-						fired = true
-					end
-				elseif pcall(conn.Function, fakeInput) then
-					fired = true
-				end
-			end
 		end
 	end
-	return fired
+
+	if firesignal then
+		pcall(firesignal, inputService.InputEnded, fakeInput)
+		if isReleased() then
+			return true
+		end
+	end
+
+	return false
 end
 
 local function pressButtonHold(btn)
@@ -600,25 +600,22 @@ local function pressButtonHold(btn)
 		releaseButtonHold(btn)
 	end
 
-	local fakeInput = {
-		UserInputType = Enum.UserInputType.Touch,
-		UserInputState = Enum.UserInputState.Begin,
-		KeyCode = Enum.KeyCode.Unknown,
-		Position = Vector3.zero,
-		Delta = Vector3.zero
-	}
-
-	local fired = fireSignalWithConns(btn.InputBegan, fakeInput)
-	if fired and btn:GetAttribute('Pressed') == true then
-		activeHoldInputs[btn] = fakeInput
-		return true
+	local function isPressed()
+		return btn:GetAttribute('Pressed') == true
 	end
 
-	fakeInput.UserInputType = Enum.UserInputType.MouseButton1
-	fired = fireSignalWithConns(btn.InputBegan, fakeInput)
-	if fired then
-		activeHoldInputs[btn] = fakeInput
-		return btn:GetAttribute('Pressed') == true
+	for _, inputType in {Enum.UserInputType.MouseButton1, Enum.UserInputType.Touch} do
+		local fakeInput = {
+			UserInputType = inputType,
+			UserInputState = Enum.UserInputState.Begin,
+			KeyCode = Enum.KeyCode.Unknown,
+			Position = Vector3.zero,
+			Delta = Vector3.zero
+		}
+		if fireSignalWithConns(btn.InputBegan, isPressed, fakeInput) then
+			activeHoldInputs[btn] = fakeInput
+			return true
+		end
 	end
 
 	return false
