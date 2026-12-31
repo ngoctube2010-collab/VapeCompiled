@@ -95,10 +95,13 @@ end)
 local enemyTags = {
 	'Mutant',
 	'Boss',
+	'BladeBoss',
 	'ChefBoss',
+	'WardenBoss',
 	'LifeguardBoss',
 	'Mama',
-	'Sipper'
+	'Sipper',
+	'Lurker'
 }
 
 local ignoredNpcTags = {
@@ -109,6 +112,11 @@ local ignoredNpcTags = {
 
 function ls.isEnemyModel(model)
 	if not model or not model:IsA('Model') then
+		return false
+	end
+
+	-- Stop arena models also carry Boss/SharkArena attributes
+	if model:GetAttribute('SharkArena') == true or (model:GetAttribute('Boss') ~= nil and model:FindFirstChild('Frame') ~= nil) then
 		return false
 	end
 
@@ -124,7 +132,16 @@ function ls.isEnemyModel(model)
 		end
 	end
 
-	if model:GetAttribute('Mutant') ~= nil or model:GetAttribute('Boss') ~= nil then
+	if model:GetAttribute('Mutant') ~= nil or model:GetAttribute('Boss') ~= nil or model:GetAttribute('BossName') ~= nil or model:GetAttribute('Lurker') ~= nil then
+		return true
+	end
+
+	if string.find(string.lower(model.Name), 'lurker', 1, true) then
+		return true
+	end
+
+	local hum = model:FindFirstChildOfClass('Humanoid')
+	if hum and string.find(string.lower(hum.DisplayName), 'lurker', 1, true) then
 		return true
 	end
 
@@ -685,6 +702,21 @@ vape:Clean(function()
 end)
 
 run(function()
+	local oldTargetCheck = entitylib.targetCheck
+	local oldIsVulnerable = entitylib.isVulnerable
+	local oldAddEntity = entitylib.addEntity
+
+	local function getNpcRootPart(char, hum)
+		local root = (hum and hum.RootPart)
+			or char:FindFirstChild('HumanoidRootPart')
+			or char.PrimaryPart
+			or char:FindFirstChild('Torso')
+			or char:FindFirstChild('UpperTorso')
+			or char:FindFirstChild('Root')
+			or char:FindFirstChildWhichIsA('BasePart')
+		return root and cloneref(root) or nil
+	end
+
 	entitylib.targetCheck = function(entity)
 		if entity.Player then
 			return false
@@ -695,9 +727,120 @@ run(function()
 		return false
 	end
 
+	entitylib.isVulnerable = function(entity)
+		if entity.Character and entity.Character:GetAttribute('Dead') then
+			return false
+		end
+		return oldIsVulnerable(entity)
+	end
+
+	entitylib.addEntity = function(char, plr, teamfunc, spawntime)
+		if plr then
+			return oldAddEntity(char, plr, teamfunc, spawntime)
+		end
+		if not char or entitylib.getEntity(char) or entitylib.EntityThreads[char] then
+			return
+		end
+
+		entitylib.EntityThreads[char] = task.spawn(function()
+			local expire = os.clock() + 5
+			local hum = char:FindFirstChildOfClass('Humanoid')
+			while not hum and char.Parent and os.clock() < expire do
+				task.wait()
+				hum = char:FindFirstChildOfClass('Humanoid')
+			end
+
+			local humrootpart = hum and getNpcRootPart(char, hum)
+			if hum and not humrootpart then
+				local rootExpire = os.clock() + 3
+				while not humrootpart and char.Parent and os.clock() < rootExpire do
+					task.wait()
+					humrootpart = getNpcRootPart(char, hum)
+				end
+			end
+
+			local head = humrootpart and cloneref(char:FindFirstChild('Head') or humrootpart)
+			if hum and humrootpart and char.Parent then
+				local entity = {
+					Connections = {},
+					Character = char,
+					Health = hum.Health,
+					Head = head,
+					Humanoid = hum,
+					HumanoidRootPart = humrootpart,
+					HipHeight = hum.HipHeight + (humrootpart.Size.Y / 2) + (hum.RigType == Enum.HumanoidRigType.R6 and 2 or 0),
+					MaxHealth = hum.MaxHealth,
+					NPC = true,
+					Player = nil,
+					RootPart = humrootpart,
+					SpawnTime = spawntime or 0,
+					TeamCheck = teamfunc
+				}
+
+				entity.Targetable = entitylib.targetCheck(entity)
+
+				for _, connection in entitylib.getUpdateConnections(entity) do
+					table.insert(entity.Connections, connection:Connect(function()
+						entity.Health = hum.Health
+						entity.MaxHealth = hum.MaxHealth
+						entitylib.Events.EntityUpdated:Fire(entity)
+					end))
+				end
+
+				table.insert(entity.Connections, char.AttributeChanged:Connect(function()
+					local newTargetable = entitylib.targetCheck(entity)
+					if entity.Targetable ~= newTargetable then
+						entity.Targetable = newTargetable
+						entitylib.Events.EntityUpdated:Fire(entity)
+					end
+				end))
+
+				table.insert(entitylib.List, entity)
+				entitylib.Events.EntityAdded:Fire(entity)
+			end
+
+			entitylib.EntityThreads[char] = nil
+		end)
+	end
+
+	local function refreshEntity(inst)
+		if not inst or not inst:IsA('Model') then
+			return
+		end
+		local entity = entitylib.getEntity(inst)
+		if entity then
+			local newTargetable = entitylib.targetCheck(entity)
+			if entity.Targetable ~= newTargetable then
+				entity.Targetable = newTargetable
+				entitylib.Events.EntityUpdated:Fire(entity)
+			end
+		elseif ls.isEnemyModel(inst) and inst:FindFirstChildOfClass('Humanoid') then
+			entitylib.addNPC(inst)
+		end
+	end
+
+	for _, tag in enemyTags do
+		vape:Clean(collectionService:GetInstanceAddedSignal(tag):Connect(refreshEntity))
+		vape:Clean(collectionService:GetInstanceRemovedSignal(tag):Connect(refreshEntity))
+		for _, inst in collectionService:GetTagged(tag) do
+			refreshEntity(inst)
+		end
+	end
+
+	for _, tag in ignoredNpcTags do
+		vape:Clean(collectionService:GetInstanceAddedSignal(tag):Connect(refreshEntity))
+		vape:Clean(collectionService:GetInstanceRemovedSignal(tag):Connect(refreshEntity))
+	end
+
 	for _, entity in entitylib.List do
 		entity.Targetable = entitylib.targetCheck(entity)
 	end
+
+	vape:Clean(function()
+		entitylib.targetCheck = oldTargetCheck
+		entitylib.isVulnerable = oldIsVulnerable
+		entitylib.addEntity = oldAddEntity
+	end)
 end)
 
 vape:Remove('Killaura')
