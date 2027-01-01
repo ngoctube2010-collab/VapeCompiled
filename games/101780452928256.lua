@@ -110,6 +110,26 @@ local ignoredNpcTags = {
 	'SubAvoid'
 }
 
+local vehicleNames = {
+	CraneBike = true,
+	CraneCar = true,
+	CranePickup = true
+}
+
+local function isVehicleModel(model)
+	if model:GetAttribute('ChaseVehicle') == true or model:GetAttribute('Role') == 'Tyre' or model:GetAttribute('Surface') ~= nil then
+		return true
+	end
+	if vehicleNames[model.Name] then
+		return true
+	end
+	local hum = model:FindFirstChildOfClass('Humanoid')
+	if hum and (hum.DisplayName == 'Crane Bike' or hum.DisplayName == 'Crane Car' or hum.DisplayName == 'Gun Truck') then
+		return true
+	end
+	return false
+end
+
 function ls.isEnemyModel(model)
 	if not model or not model:IsA('Model') then
 		return false
@@ -117,6 +137,10 @@ function ls.isEnemyModel(model)
 
 	-- Stop arena models also carry Boss/SharkArena attributes
 	if model:GetAttribute('SharkArena') == true or (model:GetAttribute('Boss') ~= nil and model:FindFirstChild('Frame') ~= nil) then
+		return false
+	end
+
+	if isVehicleModel(model) then
 		return false
 	end
 
@@ -774,7 +798,7 @@ run(function()
 		if plr then
 			return oldAddEntity(char, plr, teamfunc, spawntime)
 		end
-		if not char or entitylib.getEntity(char) or entitylib.EntityThreads[char] then
+		if not char or isVehicleModel(char) or entitylib.getEntity(char) or entitylib.EntityThreads[char] then
 			return
 		end
 
