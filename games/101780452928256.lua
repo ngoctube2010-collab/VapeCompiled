@@ -476,7 +476,15 @@ function ls.getReloadRemote()
 	return Pistol1911 and Pistol1911:FindFirstChild('ReloadRequest')
 end
 
+local guiService = cloneref(game:GetService('GuiService'))
+local virtualInputManager
+pcall(function()
+	virtualInputManager = cloneref(game:GetService('VirtualInputManager'))
+end)
+
 local activeHoldInputs = {}
+local activeTouchHolds = {}
+local touchHoldId = 99
 local actionLabels = {
 	['USE'] = true,
 	['THROW'] = true,
@@ -485,7 +493,14 @@ local actionLabels = {
 	['CALL'] = true
 }
 
-local function fireSignalWithConns(signal, checkFn, ...)
+local function getButtonCenter(btn)
+	local pos = btn.AbsolutePosition
+	local size = btn.AbsoluteSize
+	local inset = guiService:GetGuiInset()
+	return pos.X + size.X * 0.5, pos.Y + size.Y * 0.5 + inset.Y
+end
+
+local function invokeSignal(signal, checkFn, ...)
 	if getconnections then
 		local ok, conns = pcall(getconnections, signal)
 		if ok and type(conns) == 'table' then
@@ -538,9 +553,17 @@ local function getFireButtons()
 end
 
 local function releaseButtonHold(btn)
+	local touchPos = activeTouchHolds[btn]
+	if touchPos then
+		activeTouchHolds[btn] = nil
+		if virtualInputManager then
+			pcall(virtualInputManager.SendTouchEvent, virtualInputManager, touchPos.id, 2, touchPos.x, touchPos.y)
+		end
+	end
+
 	local fakeInput = activeHoldInputs[btn]
 	if not fakeInput then
-		return false
+		return touchPos ~= nil
 	end
 	activeHoldInputs[btn] = nil
 	fakeInput.UserInputState = Enum.UserInputState.End
@@ -593,7 +616,7 @@ local function releaseButtonHold(btn)
 end
 
 local function pressButtonHold(btn)
-	if activeHoldInputs[btn] then
+	if activeHoldInputs[btn] or activeTouchHolds[btn] then
 		if btn:GetAttribute('Pressed') == true then
 			return true
 		end
@@ -612,8 +635,18 @@ local function pressButtonHold(btn)
 			Position = Vector3.zero,
 			Delta = Vector3.zero
 		}
-		if fireSignalWithConns(btn.InputBegan, isPressed, fakeInput) then
+		if invokeSignal(btn.InputBegan, isPressed, fakeInput) then
 			activeHoldInputs[btn] = fakeInput
+			return true
+		end
+	end
+
+	if virtualInputManager then
+		local x, y = getButtonCenter(btn)
+		local id = touchHoldId
+		local ok = pcall(virtualInputManager.SendTouchEvent, virtualInputManager, id, 0, x, y)
+		if ok then
+			activeTouchHolds[btn] = {id = id, x = x, y = y}
 			return true
 		end
 	end
@@ -630,15 +663,18 @@ function ls.setFiring(holding, tool)
 			end
 		end
 		return usedTouch
-	else
-		for btn in table.clone(activeHoldInputs) do
-			releaseButtonHold(btn)
-		end
-		if tool then
-			pcall(tool.Deactivate, tool)
-		end
-		return true
 	end
+
+	for btn in table.clone(activeHoldInputs) do
+		releaseButtonHold(btn)
+	end
+	for btn in table.clone(activeTouchHolds) do
+		releaseButtonHold(btn)
+	end
+	if tool then
+		pcall(tool.Deactivate, tool)
+	end
+	return true
 end
 
 function ls.fireOnce(tool)
@@ -654,6 +690,9 @@ function ls.fireOnce(tool)
 	if usedTouch then
 		task.delay(0.03, function()
 			for btn in table.clone(activeHoldInputs) do
+				releaseButtonHold(btn)
+			end
+			for btn in table.clone(activeTouchHolds) do
 				releaseButtonHold(btn)
 			end
 		end)
